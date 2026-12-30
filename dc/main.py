@@ -7,8 +7,8 @@ import json
 import sys
 import time
 
-from . import (agente, arquivo, config, db, entidades,
-               sintese, telegram)
+from . import (agente, arquivo, config, db, paragrafos,
+               sintese, telegram, vocabulario)
 from .coleta import base
 
 CONECTORES = {}
@@ -182,10 +182,28 @@ def _coletar(con, conectores):
     return novas
 
 
+def _ler_tese(con):
+    """Carrega a tese no motor: artigos -> parágrafos -> nomes ->
+    vocabulário de busca. Sem isso o motor aponta pra tese e não
+    lê: busca por palavra do config, e Barbacena nunca aparece.
+    """
+    novas = db.sincronizar_obras(con)
+    pags = paragrafos.sincronizar(con)
+    vocab = vocabulario.atualizar(con)
+    print(f"[datacenter] tese lida: {sum(pags.values())} parágrafos, "
+          f"{len(vocab['pt'])} termos, {len(vocab['nomes'])} nomes "
+          f"({novas} artigo(s) novo(s))", flush=True)
+    return vocab
+
+
 def main():
     db.iniciar()
     con = db.conectar()
     conectores = _carregar_conectores()
+    try:
+        _ler_tese(con)
+    except Exception as exc:
+        print(f"[datacenter] leitura da tese falhou: {exc}", flush=True)
     import threading
     threading.Thread(target=sintese.loop, daemon=True).start()
     offset = int(_meta_get(con, "tg_offset", 0) or 0)
@@ -200,8 +218,10 @@ def main():
             # comandos digitados chegam como mensagem, não callback —
             # getUpdates com allowed_updates=callback_query não os vê;
             # segunda chamada sem filtro cobre texto.
+            # antes de coletar, relê a tese: artigo editado muda a
+            # consulta sozinho
             try:
-                entidades.atualizar(con)
+                vocabulario.atualizar(con)
             except Exception:
                 pass
             novas = _coletar(con, conectores)

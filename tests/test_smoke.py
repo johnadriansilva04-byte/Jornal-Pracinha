@@ -142,3 +142,121 @@ def test_score_heuristico(tmp_path, monkeypatch):
     score, rel, tipo = agente.avaliar(item, con)
     assert score > 0
     con.close()
+
+
+def test_vocabulario_minera_o_artigo():
+    """Palavra-chave e seção saem do próprio artigo, sem lista."""
+    from dc import vocabulario
+    md = """# Eugenia burocrática: o filtro invisível
+
+**Palavras-chave:** eugenia burocrática; exclusão civil; biopolítica.
+
+**Keywords:** bureaucratic eugenics; civil exclusion.
+
+## 1. Introdução
+
+Texto qualquer.
+
+## 4. O filtro de fracionamento: a metamorfose do filtro
+
+Texto.
+"""
+    v = vocabulario.minerar(md)
+    assert v["palavras_chave_pt"] == ["eugenia burocrática",
+                                     "exclusão civil", "biopolítica"]
+    assert "bureaucratic eugenics" in v["palavras_chave_en"]
+    assert any("filtro de fracionamento" in s for s in v["secoes"])
+    # seção genérica não vira termo de busca
+    assert not any(s.lower().startswith("introdu") for s in v["secoes"])
+
+
+def test_tese_e_lida_no_boot(tmp_path, monkeypatch):
+    """Artigos -> parágrafos -> nomes -> vocabulário. É a cadeia que
+    faz o motor buscar o que a TESE diz, não o que alguém digitou."""
+    from dc import main
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    db.iniciar()
+    con = db.conectar()
+    vocab = main._ler_tese(con)
+
+    obras = con.execute("SELECT COUNT(*) FROM obras").fetchone()[0]
+    pags = con.execute("SELECT COUNT(*) FROM paragrafos").fetchone()[0]
+    assert obras >= 4
+    assert pags >= 400
+    assert "eugenia burocrática" in vocab["pt"]
+    assert "bureaucratic eugenics" in vocab["en"]
+    assert "Barbacena" in vocab["nomes"]
+    con.close()
+
+
+def test_gdelt_consulta_vem_da_tese(tmp_path, monkeypatch):
+    """A consulta do GDELT é o vocabulário da tese: nada de lista
+    digitada, nada de 'institutional discrimination' de fábrica."""
+    from dc import main
+    from dc.coleta import gdelt
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    db.iniciar()
+    con = db.conectar()
+    main._ler_tese(con)
+
+    vistas = []
+
+    def fake_json(url, timeout=20, headers=None):
+        vistas.append(urllib.parse.unquote_plus(url))
+        return {"articles": []}
+
+    monkeypatch.setattr(gdelt.base, "http_json", fake_json)
+    gdelt.coletar({"nome": "gdelt-br"}, con)
+
+    assert vistas, "o conector não consultou nada"
+    consulta = vistas[0]
+    assert "eugenia burocrática" in consulta
+    assert "institutional discrimination" not in consulta
+    assert "sourcelang=portuguese" in consulta
+    con.close()
+
+
+def test_acervos_termos_vem_da_tese(tmp_path, monkeypatch):
+    from dc import main
+    from dc.coleta import acervos
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    db.iniciar()
+    con = db.conectar()
+    main._ler_tese(con)
+
+    termos = acervos._termos({"nome": "openalex"}, con)
+    assert "eugenia burocrática" in termos
+    assert "eugenics" not in termos
+    con.close()
+
+
+def test_conceitos_tese_prioriza_o_que_a_tese_diz(tmp_path, monkeypatch):
+    from dc import main
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    db.iniciar()
+    con = db.conectar()
+    main._ler_tese(con)
+
+    conceitos = db.conceitos_tese(con)
+    assert conceitos[0] == "eugenia burocrática"
+    assert "vitimologia" in conceitos or "direito de petição" in conceitos
+    con.close()
+
+
+def test_snowball_rotacao_cobre_o_acervo(tmp_path, monkeypatch):
+    """O acervo de nomes é maior que a cota de consulta: a rotação
+    tem que passar por todos, inclusive o caso do pé da lista."""
+    from dc import main, vocabulario
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    db.iniciar()
+    con = db.conectar()
+    main._ler_tese(con)
+
+    vistos = set()
+    for volta in range(40):
+        consulta = vocabulario.consulta(con, 8, nomes_proprios=True,
+                                        volta=volta)
+        vistos.update(t for t in vocabulario.atuais(con)["nomes"]
+                      if t in consulta)
+    assert "Barbacena" in vistos
+    con.close()

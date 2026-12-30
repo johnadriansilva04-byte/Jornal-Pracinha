@@ -1,0 +1,195 @@
+"""Vocabulário de busca LIDO dos artigos do doutor.
+
+O motor não busca por palavra que alguém digitou: ele abre os
+artigos, lê o que o autor declarou (palavras-chave dos resumos,
+em português e inglês), o que ele nomeou (títulos de seção) e os
+nomes próprios que ele cita. É isso que vira consulta nos
+acervos. Barbacena entra na busca porque está escrita na tese.
+
+Nada de TF-IDF sobre o corpo do texto: a sopa de frequência só
+produzia fragmento de URL ("zenodo records files") e muleta de
+linguagem ("pode ser"). Palavra-chave declarada, título de seção
+e nome próprio são sinal limpo — e continuam sendo leitura da
+tese, não lista digitada por ninguém.
+"""
+import json
+import re
+
+from . import config, db
+
+CHAVE_META = "vocabulario_tese"
+
+# "**Palavras-chave:** a; b; c." / "**Keywords:** a; b; c."
+_CHAVE = re.compile(
+    r"^[ \t>*_#-]*(palavras[- ]chave|keywords)[ \t>*_]*:[ \t]*(.+)$",
+    re.I | re.M)
+_TITULO = re.compile(r"^#[ \t]+(.+)$", re.M)
+_SECAO = re.compile(r"^#{2,3}[ \t]+(.+)$", re.M)
+_NUMERO = re.compile(r"^\s*\d+(?:\.\d+)*[.)]?\s*")
+
+# seção que todo artigo tem: não diz nada sobre o tema
+_SECAO_GENERICA = re.compile(
+    r"^(introdu|metodolog|m[eé]todo|resultado|discuss|conclus|"
+    r"considera|refer[eê]ncia|bibliografia|agradecimento|normas|"
+    r"limites|agenda|resumo|abstract)", re.I)
+
+MAX_POR_LISTA = 24
+
+
+def _sem_marcacao(texto):
+    t = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", texto or "")
+    t = re.sub(r"https?://\S+", " ", t)
+    return re.sub(r"[*_`#>|]", " ", t)
+
+
+_ARTIGO = re.compile(r"^(o|a|os|as|um|uma|da|do|das|dos|de)\s+", re.I)
+
+
+def _limpa_termo(termo):
+    termo = _NUMERO.sub("", termo).strip(" .;:,—-")
+    termo = _ARTIGO.sub("", termo)
+    termo = re.sub(r"\s+", " ", termo)
+    if len(termo) < 4 or len(termo) > 70:
+        return ""
+    if termo.lower() in ("brasil", "resumo", "abstract"):
+        return ""
+    return termo
+
+
+def _lista_chaves(bruto):
+    partes = re.split(r"[;,]|\s+e\s+", bruto)
+    return [t for t in (_limpa_termo(p) for p in partes) if t]
+
+
+def minerar(texto_md):
+    """Markdown do artigo -> vocabulário declarado pelo autor.
+
+    Devolve {"titulo", "palavras_chave_pt", "palavras_chave_en",
+    "secoes"}. Função pura: serve pra testar sem banco.
+    """
+    texto = _sem_marcacao(texto_md)
+    titulo = ""
+    m = _TITULO.search(texto_md)
+    if m:
+        titulo = _limpa_termo(m.group(1))
+
+    pt, en = [], []
+    for rotulo, valor in _CHAVE.findall(texto):
+        destino = en if rotulo.lower().startswith("keyword") else pt
+        destino.extend(_lista_chaves(valor))
+
+    secoes = []
+    # títulos lidos do markdown original: _sem_marcacao come o '#'
+    for bruto in _SECAO.findall(texto_md):
+        secao = _limpa_termo(bruto)
+        if not secao or _SECAO_GENERICA.match(secao):
+            continue
+        # "O filtro invisível: a gestão populacional" -> guarda o
+        # trecho mais específico, que é o que nomeia o conceito
+        partes = [_limpa_termo(p) for p in re.split(r"[—:]", secao)]
+        secoes.extend(p for p in partes if len(p) > 8)
+    return {"titulo": titulo, "palavras_chave_pt": pt,
+            "palavras_chave_en": en, "secoes": secoes}
+
+
+def _unico(listas, limite=MAX_POR_LISTA):
+    vistos, saida = set(), []
+    for lista in listas:
+        for termo in lista:
+            chave = termo.strip().lower()
+            if not chave or chave in vistos:
+                continue
+            vistos.add(chave)
+            saida.append(termo.strip())
+    return saida[:limite]
+
+
+def atualizar(con):
+    """Lê os artigos do acervo e grava o vocabulário em meta.
+
+    Chamado no boot e a cada ciclo: se o doutor editar um artigo,
+    o vocabulário acompanha sem ninguém reconfigurar nada.
+    """
+    from . import entidades
+
+    pt, en, secoes = [], [], []
+    for obra in db.obras(con):
+        caminho = obra.get("caminho") or ""
+        if not caminho.lower().endswith(".md"):
+            continue
+        try:
+            texto = (config.BASE / caminho).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        v = minerar(texto)
+        pt.extend(v["palavras_chave_pt"])
+        en.extend(v["palavras_chave_en"])
+        secoes.extend(v["secoes"])
+
+    nomes = entidades.atualizar(con)
+    dados = {"pt": _unico([pt, secoes]),
+             "en": _unico([en]),
+             "secoes": _unico([secoes]),
+             "nomes": _unico([nomes], 60)}
+    con.execute(
+        "INSERT INTO meta(chave,valor) VALUES(?,?) "
+        "ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor",
+        (CHAVE_META, json.dumps(dados, ensure_ascii=False)))
+    con.commit()
+    return dados
+
+
+def atuais(con):
+    """Vocabulário em vigor (lido do meta, barato de consultar)."""
+    row = con.execute("SELECT valor FROM meta WHERE chave=?",
+                      (CHAVE_META,)).fetchone()
+    try:
+        dados = json.loads(row["valor"]) if row else {}
+    except Exception:
+        dados = {}
+    return {"pt": dados.get("pt") or [],
+            "en": dados.get("en") or [],
+            "secoes": dados.get("secoes") or [],
+            "nomes": dados.get("nomes") or []}
+
+
+def termos(con, n=8):
+    """Termos da tese pra consulta (português, na ordem declarada)."""
+    v = atuais(con)
+    return _unico([v["pt"], v["secoes"], v["nomes"]], n)
+
+
+def termos_en(con, n=8):
+    """Termos que o próprio autor declarou em inglês."""
+    return _unico([atuais(con)["en"]], n)
+
+
+def _rotacionar(lista, n, volta):
+    """Fatia cíclica: o acervo de nomes é maior que a cota de
+    consulta, então cada ciclo busca um pedaço diferente. Nome do
+    pé da lista (Barbacena) entra na busca, só não sempre na
+    mesma rodada."""
+    if not lista:
+        return []
+    if len(lista) <= n:
+        return lista[:n]
+    inicio = (volta * n) % len(lista)
+    return [lista[(inicio + i) % len(lista)] for i in range(n)]
+
+
+def nomes(con, n=8, volta=0):
+    """Nomes próprios citados na tese (Barbacena, FEB...)."""
+    return _rotacionar(_unico([atuais(con)["nomes"]], 60), n, volta)
+
+
+def consulta(con, n=8, nomes_proprios=False, volta=0):
+    """Consulta estilo GDELT/OpenAlex: OR de termos entre aspas."""
+    lista = (nomes(con, n, volta) if nomes_proprios
+             else termos(con, n))
+    if not lista:
+        # acervo ainda não lido (primeiro boot): estreia com o seed
+        lista = list(config.TESE_INICIAL["conceitos"][:5])
+        print("[vocabulario] acervo ainda não lido: consulta de "
+              "estreia", flush=True)
+    return "(" + " OR ".join(f'"{t}"' if " " in t else t
+                             for t in lista) + ")"

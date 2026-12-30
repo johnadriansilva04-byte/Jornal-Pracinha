@@ -86,7 +86,8 @@ def sincronizar(con):
             continue
         pags = extrair(texto)
         db.sincronizar_paragrafos(con, obra["id"], pags)
-        resultado[obra["titulo"][:50]] = len(pags)
+        # id na chave: dois artigos podem começar com o mesmo título
+        resultado[f"{obra['id']} {obra['titulo'][:40]}"] = len(pags)
         print(f"[paragrafos] '{obra['titulo'][:40]}' -> "
               f"{len(pags)} parágrafos", flush=True)
     return resultado

@@ -187,6 +187,7 @@ def _semente(con):
             "intervalo_min,idioma) VALUES(?,?,?,?,?,?)",
             (nome, tipo, base, cred, intervalo, idioma))
     con.commit()
+    sincronizar_obras(con)
 
 
 def tese_ativa(con):
@@ -197,31 +198,66 @@ def tese_ativa(con):
 
 
 def conceitos_tese(con):
+    """Vocabulário de busca, na ordem em que o motor confia:
+
+    1. o que a TESE declara — palavras-chave e seções mineradas
+       dos artigos, mais os nomes próprios que ela cita;
+    2. o seed do config, que só existe pro primeiro boot, antes
+       de o acervo do doutor ser lido.
+
+    Todo coletor que busca "conceitos da tese" herda isso: a
+    consulta sai da tese, não de lista digitada.
+    """
     tese = tese_ativa(con)
     if not tese:
         return []
-    conceitos = [c for c in json.loads(tese["conceitos"] or "[]")
-                 if c not in config.CASOS_CONHECIDOS]
-    # casos concretos intercalados: os coletores fatiam [:N],
-    # então eles precisam aparecer cedo na lista pra entrar
-    # na busca — não só no fim, onde a fatia nunca chega.
-    casos = list(config.CASOS_CONHECIDOS)
-    inter = []
-    ci = ki = 0
-    while ci < len(conceitos) or ki < len(casos):
-        if ci < len(conceitos):
-            inter.append(conceitos[ci]); ci += 1
-        if ki < len(casos):
-            inter.append(casos[ki]); ki += 1
-    # entidades que a própria tese cita (Barbacena, FEB...)
+    lista = []
     try:
-        from . import entidades
-        for e in entidades.atuais(con):
-            if e not in inter:
-                inter.append(e)
+        from . import vocabulario
+        v = vocabulario.atuais(con)
+        lista += v["pt"] + v["nomes"]
     except Exception:
         pass
-    return inter
+    lista += json.loads(tese["conceitos"] or "[]")
+    lista += list(config.CASOS_CONHECIDOS)
+    vistos, saida = set(), []
+    for termo in lista:
+        chave = (termo or "").strip().lower()
+        if not chave or chave in vistos:
+            continue
+        vistos.add(chave)
+        saida.append(termo.strip())
+    return saida
+
+
+def sincronizar_obras(con):
+    """Cadastra os artigos do doutor (storage/*.md) no banco.
+
+    Sem isso o motor fica sem a tese pra ler: nenhum parágrafo,
+    nenhuma entidade, e a busca volta pro seed do config. É o
+    primeiro elo da cadeia tese -> parágrafos -> entidades ->
+    vocabulário -> consulta.
+    """
+    existentes = {o["caminho"] for o in obras(con)}
+    novas = 0
+    for arq in sorted(config.STORAGE.glob("*.md")):
+        caminho = str(arq.relative_to(config.BASE))
+        if caminho in existentes:
+            continue
+        titulo = ""
+        try:
+            for linha in arq.read_text(encoding="utf-8").splitlines():
+                if linha.startswith("# "):
+                    titulo = linha[2:].strip()
+                    break
+        except OSError:
+            continue
+        con.execute(
+            "INSERT INTO obras(titulo,caminho,criado_em) VALUES(?,?,?)",
+            (titulo or arq.stem, caminho, time.time()))
+        novas += 1
+    con.commit()
+    return novas
 
 
 def fonte_id(con, nome):

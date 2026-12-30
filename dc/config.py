@@ -37,8 +37,10 @@ TESE_INICIAL = {
     ],
 }
 
-# Casos concretos que o doutor já conhece — o acervo caça
-# evidência EM CIMA deles, não só nos conceitos abstratos.
+# Semente de estreia. NÃO é a fonte da busca: o motor lê os
+# artigos e monta o próprio vocabulário (dc/vocabulario.py).
+# Esta lista só vale enquanto o acervo não foi lido — primeiro
+# boot, storage vazio.
 CASOS_CONHECIDOS = [
     "Barbacena", "Hospital Colônia de Barbacena",
     "eugenia psiquiátrica", "Liga de Higiene Mental",

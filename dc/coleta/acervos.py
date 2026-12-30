@@ -11,18 +11,21 @@ import urllib.parse
 
 from . import base
 
-# Termos de busca: vocabulário da tese + temas que o doutor citou.
-TERMOS = [
-    "eugenia", "eugenics", "higiene racial", "esterilização",
-    "discriminação institucional", "exclusão social",
-    "direito de petição", "Defensoria Pública",
-    "Força Expedicionária Brasileira", "vitimologia",
-    "biopolítica", "escravidão moderna", "ônus probatório",
-]
+# A busca NÃO usa lista fixa: o vocabulário sai dos artigos do
+# doutor (palavras-chave, seções e nomes que ele cita), montado
+# em dc/vocabulario.py. Lista digitada à mão só serve de estreia,
+# no primeiro boot, antes de o acervo ser lido.
 
-# Casos concretos que o doutor já conhece — busca direcionada.
-from ..config import CASOS_CONHECIDOS as _CASOS
-TERMOS += [c for c in _CASOS if c not in TERMOS]
+
+def _termos(fonte, con, n=6):
+    """Termos da tese; nomes próprios entram no fim da fila."""
+    from .. import vocabulario
+    termos = vocabulario.termos(con, n)
+    if not termos:
+        from .. import config
+        termos = list(config.TESE_INICIAL["conceitos"][:n])
+    return termos + [t for t in vocabulario.nomes(con, 2)
+                     if t not in termos]
 
 
 def _item(url, titulo, resumo="", trecho="", tipo="documento",
@@ -35,23 +38,10 @@ def _item(url, titulo, resumo="", trecho="", tipo="documento",
     }
 
 
-def _termos(fonte):
-    """Cada fonte usa uma fatia dos termos (por idioma/escopo)."""
-    todos = list(_CASOS) + TERMOS
-    nome = fonte["nome"]
-    if nome.endswith("-en"):
-        return ["eugenics", "institutional discrimination",
-                "sterilization", "biopolitics", "petitioner rights"]
-    if nome.endswith("-br"):
-        return ["eugenia", "higiene racial", "esterilização",
-                "exclusão social", "direito de petição"]
-    return todos
-
-
 def coletar_archive_org(fonte, con):
     """archive.org advancedsearch — livros, documentos e textos
     completos digitalizados. O acervo histórico de verdade."""
-    q = " OR ".join(f'"{t}"' for t in _termos(fonte)[:6])
+    q = " OR ".join(f'"{t}"' for t in _termos(fonte, con)[:6])
     params = {
         "q": f"({q}) AND mediatype:texts",
         "fl[]": ["identifier", "title", "creator", "year",
@@ -84,7 +74,7 @@ def coletar_google_books(fonte, con):
     """Google Books volumes API — catálogo mundial de livros,
     incluindo os clássicos da eugenia brasileira."""
     itens = []
-    for termo in _termos(fonte)[:4]:
+    for termo in _termos(fonte, con)[:4]:
         params = {"q": termo, "maxResults": "10",
                   "langRestrict": "pt" if fonte["nome"].endswith(
                       "-br") else ""}
@@ -115,7 +105,7 @@ def coletar_hathitrust(fonte, con):
     """HathiTrust bibliographic API — acervo de livros em domínio
     público (onde a eugenia histórica vive)."""
     itens = []
-    for termo in _termos(fonte)[:3]:
+    for termo in _termos(fonte, con)[:3]:
         url = ("https://catalog.hathitrust.org/api/volumes/full/"
                "title/" + urllib.parse.quote(termo) + ".json")
         try:
@@ -143,7 +133,7 @@ def coletar_hathitrust(fonte, con):
 def coletar_openalex(fonte, con):
     """OpenAlex — índice aberto de papers ( sucessor do que o
     Crossref faz, mas com abstracts e citado-por)."""
-    q = " OR ".join(_termos(fonte)[:6])
+    q = " OR ".join(_termos(fonte, con)[:6])
     params = {"search": q, "per-page": "20",
               "select": "id,title,publication_year,doi,"
                         "primary_location,abstract_inverted_index",
@@ -175,7 +165,7 @@ def coletar_openalex(fonte, con):
 def coletar_doaj(fonte, con):
     """DOAJ — diretório de journals open access; artigos com
     revisão por pares e acesso livre."""
-    q = " OR ".join(_termos(fonte)[:5])
+    q = " OR ".join(_termos(fonte, con)[:5])
     params = {"q": q, "pageSize": "20",
               "sort": "created_date:desc"}
     url = ("https://doaj.org/api/search/articles/"
@@ -210,7 +200,7 @@ def coletar_doaj(fonte, con):
 
 def coletar_europe_pmc(fonte, con):
     """Europe PMC — papers com texto completo aberto."""
-    q = " OR ".join(_termos(fonte)[:5])
+    q = " OR ".join(_termos(fonte, con)[:5])
     params = {"query": q, "format": "json", "pageSize": "15",
               "resultType": "core", "sort": "CITED desc"}
     url = ("https://www.ebi.ac.uk/europepmc/webservices/rest/"

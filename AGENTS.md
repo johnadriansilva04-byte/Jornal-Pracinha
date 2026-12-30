@@ -24,6 +24,10 @@ Segredos: `.env` (ver `.env.example`) ou cofre do Pracinha
   `crossref.py`, `zenodo.py`, `zenodo_proprio.py` (acervo do doutor),
   `snowball.py` (segue referências e citantes das descobertas já
   validadas, via OpenAlex), `base.py`
+- `dc/vocabulario.py` — lê os artigos (palavras-chave, títulos de
+  seção) e monta o vocabulário de busca; é daqui que sai toda consulta
+- `dc/entidades.py` — nomes próprios que a tese cita (Barbacena, FEB)
+- `dc/paragrafos.py` — quebra os artigos em parágrafos numerados
 - `dc/agente.py` — score 0-100: LLM se configurado, senão heurística
   por conceitos da tese
 - `dc/telegram.py` — digest com botão "Arquivar" + /buscar /stats
@@ -31,8 +35,19 @@ Segredos: `.env` (ver `.env.example`) ou cofre do Pracinha
 - `storage/doc-<id>/` — snapshots arquivados
 - `tests/test_smoke.py` — smoke sem rede (precisa pytest ou rodar na mão)
 
+## Como a tese entra no motor
+
+`storage/*.md` -> `obras` (db.sincronizar_obras) -> `paragrafos`
+(paragrafos.sincronizar) -> nomes próprios (entidades) e vocabulário
+(vocabulario) -> consulta dos coletores. Roda no boot (`main._ler_tese`)
+e a cada ciclo. Sem essa cadeia o motor busca pelo seed do config, que
+é lista digitada — e lista digitada não é leitura da tese.
+
 ## Regras
 
+- Consulta de coletor NÃO é lista fixa: sai de `vocabulario`
+  (palavras-chave e seções) e `entidades` (nomes citados). O seed de
+  `config` só vale enquanto o acervo não foi lido.
 - Conector novo = função `coletar(fonte, con)` em `dc/coleta/` +
   registro em `main._carregar_conectores` + linha em `FONTES_INICIAIS`.
 - Descoberta sem URL não entra; dedup por `url_hash` (sem tracking).
