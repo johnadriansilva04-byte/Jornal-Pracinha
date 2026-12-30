@@ -94,13 +94,22 @@ def _llm(item, con):
     tese = db.tese_ativa(con) or {}
     conceitos = ", ".join(db.conceitos_tese(con)[:12])
     obras = db.obra_resumo_prompt(con)
+    try:
+        from . import vocabulario
+        limites = vocabulario.limites(con)
+    except Exception:
+        limites = []
     prompt = (
         "Você é o agente de relevância de uma pesquisa. A tese do "
         "dono é: \"" + tese.get("enunciado", "") + "\" (linha: "
         + tese.get("titulo", "") + "). Conceitos: " + conceitos
         + ".\n\nARTIGOS QUE O DOUTOR JÁ ESCREVEU — use pra conectar "
         "a descoberta aos argumentos DELE, citando artigo e seção "
-        "quando fizer sentido:\n" + obras + "\n\nAvalie a "
+        "quando fizer sentido:\n" + obras
+        + ("\n\nLIMITES QUE A PRÓPRIA TESE ADMITE (procure "
+           "descoberta que os confirme ou os derrube): "
+           + "; ".join(limites) if limites else "")
+        + "\n\nAvalie a "
         "descoberta e responda SOMENTE JSON: {\"score\": 0-100, "
         "\"fala\": \"1-2 frases em pt-BR FALADO, como quem conta "
         "pro doutor o que achou — diga EXPLICITAMENTE qual "

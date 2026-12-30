@@ -24,8 +24,11 @@ Segredos: `.env` (ver `.env.example`) ou cofre do Pracinha
   `crossref.py`, `zenodo.py`, `zenodo_proprio.py` (acervo do doutor),
   `snowball.py` (segue referências e citantes das descobertas já
   validadas, via OpenAlex), `base.py`
-- `dc/vocabulario.py` — lê os artigos (palavras-chave, títulos de
-  seção) e monta o vocabulário de busca; é daqui que sai toda consulta
+- `dc/vocabulario.py` — lê os artigos e monta o vocabulário de
+  busca: palavras-chave e títulos de seção sempre; com LLM, também
+  caso concreto, conceito operacional e limite admitido (cache por
+  conteúdo do artigo)
+- `dc/llm.py` — chamada única de LLM (OpenAI-compatível)
 - `dc/entidades.py` — nomes próprios que a tese cita (Barbacena, FEB)
 - `dc/paragrafos.py` — quebra os artigos em parágrafos numerados
 - `dc/agente.py` — score 0-100: LLM se configurado, senão heurística

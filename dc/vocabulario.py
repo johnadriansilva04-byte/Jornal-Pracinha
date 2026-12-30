@@ -12,10 +12,11 @@ linguagem ("pode ser"). Palavra-chave declarada, título de seção
 e nome próprio são sinal limpo — e continuam sendo leitura da
 tese, não lista digitada por ninguém.
 """
+import hashlib
 import json
 import re
 
-from . import config, db
+from . import config, db, llm
 
 CHAVE_META = "vocabulario_tese"
 
@@ -104,15 +105,105 @@ def _unico(listas, limite=MAX_POR_LISTA):
     return saida[:limite]
 
 
+PROMPT = (
+    "Você indexa a pesquisa de um doutor. Leia o artigo abaixo e "
+    "devolva SOMENTE JSON, sem comentário:\n"
+    '{"casos": ["nomes próprios concretos que aparecem no texto: '
+    'instituição, lugar, pessoa, lei, processo"], '
+    '"conceitos": ["expressões de 2 a 4 palavras que nomeiam o '
+    'mecanismo ou o conceito operacional do artigo"], '
+    '"limites": ["o que o próprio artigo admite como limite ou '
+    'refutação possível"]}\n'
+    "Regras: caso é nome que existiria numa busca (Barbacena, "
+    "Defensoria Pública da União); conceito é ferramenta de análise "
+    "(filtro de fracionamento, cidadania regulada); NÃO invente — só "
+    "o que está escrito; nada de seção genérica (introdução, "
+    "conclusão, resultados); no máximo 8 de cada.\n\nTÍTULO: ")
+
+
+def _hash(texto):
+    return hashlib.sha1(texto.encode("utf-8")).hexdigest()[:16]
+
+
+def _cache_ler(con, chave):
+    row = con.execute("SELECT valor FROM meta WHERE chave=?",
+                      ("vocab_llm:" + chave,)).fetchone()
+    if not row:
+        return None
+    try:
+        return json.loads(row["valor"])
+    except Exception:
+        return None
+
+
+def _cache_gravar(con, chave, valor):
+    con.execute(
+        "INSERT INTO meta(chave,valor) VALUES(?,?) "
+        "ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor",
+        ("vocab_llm:" + chave, json.dumps(valor, ensure_ascii=False)))
+    con.commit()
+
+
+def minerar_llm(texto_md, titulo=""):
+    """Caso, conceito e limite lidos por LLM. None se não houver LLM.
+
+    Manda título, palavras-chave, seções e o começo do corpo: é o
+    suficiente pra nomear caso e conceito sem pagar o artigo inteiro.
+    """
+    if not llm.configurado():
+        return None
+    v = minerar(texto_md)
+    corpo = _sem_marcacao(texto_md)
+    recorte = corpo[:12000]
+    prompt = (PROMPT + (titulo or v["titulo"] or "(sem título)")
+              + "\nPALAVRAS-CHAVE: "
+              + "; ".join(v["palavras_chave_pt"]
+                          + v["palavras_chave_en"])
+              + "\nSEÇÕES: " + "; ".join(v["secoes"][:15])
+              + "\n\nARTIGO:\n" + recorte)
+    dados = llm.json_resposta(prompt, max_tokens=700)
+    if not isinstance(dados, dict):
+        return None
+    return {"casos": [str(x).strip() for x in (dados.get("casos") or [])
+                      if str(x).strip()][:8],
+            "conceitos": [str(x).strip()
+                          for x in (dados.get("conceitos") or [])
+                          if str(x).strip()][:8],
+            "limites": [str(x).strip()
+                        for x in (dados.get("limites") or [])
+                        if str(x).strip()][:5]}
+
+
+def _llm_do_artigo(con, texto, titulo):
+    """Cache por conteúdo: artigo não editado não custa token."""
+    chave = _hash((config.LLM_MODEL or "") + "\n" + texto)
+    guardado = _cache_ler(con, chave)
+    if guardado is not None:
+        return guardado
+    try:
+        dados = minerar_llm(texto, titulo)
+    except Exception as exc:
+        print("[vocabulario] LLM falhou: " + str(exc), flush=True)
+        return None
+    if dados is None:
+        return None
+    _cache_gravar(con, chave, dados)
+    return dados
+
+
 def atualizar(con):
     """Lê os artigos do acervo e grava o vocabulário em meta.
 
     Chamado no boot e a cada ciclo: se o doutor editar um artigo,
-    o vocabulário acompanha sem ninguém reconfigurar nada.
+    o vocabulário acompanha sem ninguém reconfigurar nada. Com LLM
+    configurado, caso/conceito/limite vêm de leitura; sem ele, das
+    palavras-chave e dos títulos de seção (mais ruidoso, mas local).
     """
     from . import entidades
 
     pt, en, secoes = [], [], []
+    casos, conceitos, limites = [], [], []
+    houve_llm = False
     for obra in db.obras(con):
         caminho = obra.get("caminho") or ""
         if not caminho.lower().endswith(".md"):
@@ -125,12 +216,23 @@ def atualizar(con):
         pt.extend(v["palavras_chave_pt"])
         en.extend(v["palavras_chave_en"])
         secoes.extend(v["secoes"])
+        lido = _llm_do_artigo(con, texto, v["titulo"] or obra["titulo"])
+        if lido:
+            houve_llm = True
+            casos.extend(lido["casos"])
+            conceitos.extend(lido["conceitos"])
+            limites.extend(lido["limites"])
 
     nomes = entidades.atualizar(con)
-    dados = {"pt": _unico([pt, secoes]),
+    # com LLM, seção genérica ("civil e penal") sai do vocabulário:
+    # conceito lido vale mais que título de seção
+    base_pt = _unico([pt, conceitos])
+    dados = {"pt": _unico([base_pt, [] if houve_llm else secoes]),
              "en": _unico([en]),
              "secoes": _unico([secoes]),
-             "nomes": _unico([nomes], 60)}
+             "casos": _unico([casos], 24),
+             "limites": _unico([limites], 12),
+             "nomes": _unico([casos, nomes], 60)}
     con.execute(
         "INSERT INTO meta(chave,valor) VALUES(?,?) "
         "ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor",
@@ -150,6 +252,8 @@ def atuais(con):
     return {"pt": dados.get("pt") or [],
             "en": dados.get("en") or [],
             "secoes": dados.get("secoes") or [],
+            "casos": dados.get("casos") or [],
+            "limites": dados.get("limites") or [],
             "nomes": dados.get("nomes") or []}
 
 
@@ -157,6 +261,12 @@ def termos(con, n=8):
     """Termos da tese pra consulta (português, na ordem declarada)."""
     v = atuais(con)
     return _unico([v["pt"], v["secoes"], v["nomes"]], n)
+
+
+def limites(con, n=6):
+    """O que a própria tese admite como limite — ângulo de
+    refutação que o agente pode procurar na descoberta."""
+    return _unico([atuais(con)["limites"]], n)
 
 
 def termos_en(con, n=8):
@@ -178,8 +288,14 @@ def _rotacionar(lista, n, volta):
 
 
 def nomes(con, n=8, volta=0):
-    """Nomes próprios citados na tese (Barbacena, FEB...)."""
-    return _rotacionar(_unico([atuais(con)["nomes"]], 60), n, volta)
+    """Nomes próprios citados na tese (Barbacena, FEB...).
+
+    Caso nomeado pelo LLM é caso de verdade: entra sempre. O resto
+    do acervo roda em fatias, porque é maior que a cota."""
+    v = atuais(con)
+    casos = v["casos"][:max(1, n // 2)]
+    resto = [x for x in v["nomes"] if x not in casos]
+    return _unico([casos, _rotacionar(resto, n - len(casos), volta)], n)
 
 
 def consulta(con, n=8, nomes_proprios=False, volta=0):

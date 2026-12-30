@@ -260,3 +260,80 @@ def test_snowball_rotacao_cobre_o_acervo(tmp_path, monkeypatch):
                       if t in consulta)
     assert "Barbacena" in vistos
     con.close()
+
+
+def _llm_falso(chamadas, dados=None):
+    """Substitui a chamada de LLM: devolve o mesmo JSON sempre e
+    conta quantas vezes foi chamado (cache tem que zerar depois)."""
+    def fake(prompt, max_tokens=700, timeout=90):
+        chamadas.append(prompt)
+        return dados or {
+            "casos": ["Barbacena", "Hospital Colônia de Barbacena"],
+            "conceitos": ["filtro de fracionamento",
+                          "cidadania regulada"],
+            "limites": ["cenário prospectivo, não profético"],
+        }
+    return fake
+
+
+def test_vocabulario_llm_nomeia_casos_e_conceitos(tmp_path,
+                                                  monkeypatch):
+    """Com LLM, caso e conceito vêm de leitura — e o caso entra na
+    consulta sempre, sem depender de rotação."""
+    from dc import main, vocabulario
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    monkeypatch.setattr(vocabulario.llm, "configurado", lambda: True)
+    chamadas = []
+    monkeypatch.setattr(vocabulario.llm, "json_resposta",
+                        _llm_falso(chamadas))
+    db.iniciar()
+    con = db.conectar()
+    vocab = main._ler_tese(con)
+
+    assert chamadas, "o LLM não foi consultado"
+    assert "filtro de fracionamento" in vocab["pt"]
+    assert "Barbacena" in vocab["casos"]
+    assert vocab["limites"] == ["cenário prospectivo, não profético"]
+
+    consulta = vocabulario.consulta(con, 8, nomes_proprios=True, volta=0)
+    assert "Barbacena" in consulta
+    assert "Hospital Colônia de Barbacena" in consulta
+
+    # com leitura, título de seção não polui o vocabulário
+    assert "civil e penal" not in vocab["pt"]
+    con.close()
+
+
+def test_vocabulario_llm_nao_repete_chamada(tmp_path, monkeypatch):
+    """Artigo não editado não custa token: cache por conteúdo."""
+    from dc import main, vocabulario
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    monkeypatch.setattr(vocabulario.llm, "configurado", lambda: True)
+    chamadas = []
+    monkeypatch.setattr(vocabulario.llm, "json_resposta",
+                        _llm_falso(chamadas))
+    db.iniciar()
+    con = db.conectar()
+    main._ler_tese(con)
+    primeira = len(chamadas)
+    assert primeira > 0
+
+    vocabulario.atualizar(con)
+    assert len(chamadas) == primeira, "releu artigo que não mudou"
+    con.close()
+
+
+def test_sem_llm_o_vocabulario_vem_do_texto(tmp_path, monkeypatch):
+    """Sem chave, o motor continua funcionando: palavras-chave e
+    títulos de seção, tudo lido do artigo."""
+    from dc import main
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    db.iniciar()
+    con = db.conectar()
+    vocab = main._ler_tese(con)
+
+    assert vocab["casos"] == []
+    assert vocab["secoes"], "nenhuma seção minerada"
+    assert any(s in vocab["pt"] for s in vocab["secoes"])
+    assert "eugenia burocrática" in vocab["pt"]
+    con.close()
