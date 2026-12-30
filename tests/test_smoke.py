@@ -1,5 +1,6 @@
 """Smoke: schema, dedup, score heurístico. Sem rede."""
 import tempfile
+import urllib.parse
 from pathlib import Path
 import sys
 
@@ -14,7 +15,113 @@ def test_schema_e_tese(tmp_path, monkeypatch):
     db.iniciar()
     con = db.conectar()
     assert db.tese_ativa(con)["titulo"] == "Eugenia burocrática"
-    assert db.stats(con)["fontes"] == 3
+    assert db.stats(con)["fontes"] == len(config.FONTES_INICIAIS)
+    con.close()
+
+
+def test_toda_fonte_tem_conector():
+    """Fonte semeada sem conector fica muda pra sempre: o worker
+    pula em silêncio e o doutor acha que está coletando."""
+    from dc import main
+    conectores = main._carregar_conectores()
+    faltando = [nome for nome, *_ in config.FONTES_INICIAIS
+                if nome not in conectores]
+    assert not faltando, f"fontes sem conector: {faltando}"
+
+
+def test_todo_conector_tem_fonte():
+    """O contrário: conector registrado sem fonte semeada também
+    nunca roda — foi assim que o acervo do doutor ficou dormindo."""
+    from dc import main
+    semeadas = {nome for nome, *_ in config.FONTES_INICIAIS}
+    orfaos = [nome for nome in main._carregar_conectores()
+              if nome not in semeadas]
+    assert not orfaos, f"conectores sem fonte: {orfaos}"
+
+
+def test_snowball_rotacao_de_sementes(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    db.iniciar()
+    con = db.conectar()
+    fid = db.fonte_id(con, "openalex")
+    for i in range(3):
+        db.inserir_descoberta(
+            con, fonte_id=fid, url=f"https://doi.org/10.1/s{i}",
+            url_hash=base.url_hash(f"https://doi.org/10.1/s{i}"),
+            titulo=f"Semente {i}", status="avaliado", score=50 + i)
+    db.inserir_descoberta(
+        con, fonte_id=fid, url="https://doi.org/10.1/nao",
+        url_hash=base.url_hash("https://doi.org/10.1/nao"),
+        titulo="Ainda não triada", status="novo", score=99)
+
+    # melhor score primeiro, só o que sobreviveu à triagem
+    lote = db.sementes_snowball(con, 2, 90)
+    assert [s["titulo"] for s in lote] == ["Semente 2", "Semente 1"]
+
+    db.snowball_marcar(con, [s["id"] for s in lote])
+    resto = db.sementes_snowball(con, 2, 90)
+    assert [s["titulo"] for s in resto] == ["Semente 0"]
+
+    # fora da janela de atualização a semente volta pra fila
+    con.execute("UPDATE descobertas SET snowball_em=0")
+    con.commit()
+    assert len(db.sementes_snowball(con, 2, 90)) == 2
+    con.close()
+
+
+def test_snowball_coleta_sem_rede(tmp_path, monkeypatch):
+    from dc.coleta import snowball
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    db.iniciar()
+    con = db.conectar()
+    fid = db.fonte_id(con, "openalex")
+    db.inserir_descoberta(
+        con, fonte_id=fid, url="https://doi.org/10.1/semente",
+        url_hash=base.url_hash("https://doi.org/10.1/semente"),
+        titulo="Eugenia burocrática no Brasil", status="avaliado",
+        score=80)
+
+    chamadas = []
+
+    def fake_json(url, timeout=20, headers=None):
+        alvo = urllib.parse.unquote(url)
+        chamadas.append(alvo)
+        if "/works/https://doi.org/10.1/semente" in alvo:
+            return {"id": "https://openalex.org/W1",
+                    "referenced_works": ["https://openalex.org/W2"]}
+        if "filter=cites:" in alvo:
+            return {"results": [
+                {"id": "https://openalex.org/W3",
+                 "doi": "https://doi.org/10.1/citante",
+                 "title": "Quem cita a semente", "publication_year": 2024,
+                 "cited_by_count": 7,
+                 "abstract_inverted_index": {"cita": [0], "sim": [1]}}]}
+        if "/works/https://openalex.org/W1" in alvo:
+            return {"id": "https://openalex.org/W1",
+                    "title": "Eugenia burocrática no Brasil",
+                    "referenced_works": ["https://openalex.org/W2"]}
+        if "/works/https://openalex.org/W2" in alvo:
+            return {"id": "https://openalex.org/W2",
+                    "doi": "https://doi.org/10.1/referencia",
+                    "title": "O que a semente cita",
+                    "publication_year": 1999,
+                    "abstract_inverted_index": {"velho": [1], "clássico": [0]}}
+        return {}
+
+    monkeypatch.setattr(snowball.base, "http_json", fake_json)
+    itens = snowball.coletar({"nome": "snowball"}, con)
+
+    urls = [i["url"] for i in itens]
+    assert "https://doi.org/10.1/referencia" in urls
+    assert "https://doi.org/10.1/citante" in urls
+    ref = next(i for i in itens if i["url"].endswith("referencia"))
+    assert ref["resumo"] == "clássico velho"
+    assert ref["tipo"] == "paper"
+    assert all(i["url"] for i in itens)
+    assert len(chamadas) >= 3
+    # semente marcada: o próximo ciclo não repete o mesmo trabalho
+    assert db.sementes_snowball(con, 4, 90) == []
+    assert snowball.coletar({"nome": "snowball"}, con) == []
     con.close()
 
 

@@ -20,6 +20,7 @@ def _carregar_conectores():
                          snowball, zenodo, zenodo_proprio)
     return {"gdelt-global": gdelt.coletar,
             "gdelt-br": gdelt.coletar,
+            "gdelt-casos": gdelt.coletar,
             "dou": dou.coletar,
             "zenodo": zenodo.coletar,
             "crossref": crossref.coletar,
@@ -29,7 +30,8 @@ def _carregar_conectores():
             "hathitrust": acervos.coletar_hathitrust,
             "openalex": acervos.coletar_openalex,
             "doaj": acervos.coletar_doaj,
-            "europe-pmc": acervos.coletar_europe_pmc}
+            "europe-pmc": acervos.coletar_europe_pmc,
+            "snowball": snowball.coletar}
 
 
 def _meta_get(con, chave, padrao=""):
@@ -140,6 +142,8 @@ def _coletar(con, conectores):
     for fonte in db.fontes_devidas(con):
         func = conectores.get(fonte["nome"])
         if not func:
+            print(f"[coleta] {fonte['nome']} sem conector registrado "
+                  "— fonte dormindo", flush=True)
             continue
         try:
             itens = func(dict(fonte), con) or []

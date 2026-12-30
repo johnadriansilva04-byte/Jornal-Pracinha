@@ -19,7 +19,11 @@ Segredos: `.env` (ver `.env.example`) ou cofre do Pracinha
 - `dc/config.py` — segredos, tese inicial, fontes iniciais
 - `dc/db.py` — schema SQLite + FTS5, seed da tese e fontes
 - `dc/coleta/` — conectores: `gdelt.py` (notícias global, API DOC 2),
-  `dou.py` (DOU, JSON embutido em `_params` do portal), `base.py`
+  `dou.py` (DOU, JSON embutido em `_params` do portal), `acervos.py`
+  (archive.org, Google Books, HathiTrust, OpenAlex, DOAJ, Europe PMC),
+  `crossref.py`, `zenodo.py`, `zenodo_proprio.py` (acervo do doutor),
+  `snowball.py` (segue referências e citantes das descobertas já
+  validadas, via OpenAlex), `base.py`
 - `dc/agente.py` — score 0-100: LLM se configurado, senão heurística
   por conceitos da tese
 - `dc/telegram.py` — digest com botão "Arquivar" + /buscar /stats

@@ -59,6 +59,8 @@ FONTES_INICIAIS = [
      "jornalismo", 60, "pt"),
     ("dou", "oficial", "https://www.in.gov.br", "oficial", 360, "pt"),
     ("zenodo", "acervo", "https://zenodo.org", "científico", 720, "en"),
+    ("zenodo-acervo", "acervo", "https://zenodo.org", "acervo",
+     360, "multi"),
     ("crossref", "acervo", "https://api.crossref.org", "científico",
      720, "multi"),
     # acervos: o conhecimento já canonizado (livros, papers)
@@ -148,3 +150,9 @@ SINTESE_INTERVALO_SEG = int(_get("SINTESE_INTERVALO_SEG") or 4 * 3600)
 SINTESE_LOTE = int(_get("SINTESE_LOTE") or 12)
 SINTESE_FECHA_MIN = int(_get("SINTESE_FECHA_MIN") or 15)
 SINTESE_MAX_HORAS = int(_get("SINTESE_MAX_HORAS") or 72)
+
+# Snowball de citações: quantas sementes validadas por ciclo e
+# de quanto em quanto tempo uma semente volta pra fila (citante
+# novo aparece com o tempo).
+SNOWBALL_SEMENTES = int(_get("SNOWBALL_SEMENTES") or 4)
+SNOWBALL_REFRESH_DIAS = int(_get("SNOWBALL_REFRESH_DIAS") or 90)

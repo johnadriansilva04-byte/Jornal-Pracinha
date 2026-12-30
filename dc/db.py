@@ -154,6 +154,11 @@ def iniciar():
             con.execute(f"ALTER TABLE vinculos ADD COLUMN {col} TEXT DEFAULT ''")
         except sqlite3.OperationalError:
             pass
+    try:
+        con.execute(
+            "ALTER TABLE descobertas ADD COLUMN snowball_em REAL DEFAULT 0")
+    except sqlite3.OperationalError:
+        pass
     con.commit()
     _semente(con)
     con.close()
@@ -421,6 +426,28 @@ def descoberta_marcar(con, did, status, motivo=""):
     con.execute(
         "UPDATE descobertas SET status=?, motivo=? WHERE id=?",
         (status, motivo, did))
+
+
+def sementes_snowball(con, limite, validade_dias):
+    """Descobertas validadas que ainda não puxaram citações —
+    as melhores primeiro. Depois de `validade_dias` a semente
+    volta pra fila: citante novo aparece com o tempo."""
+    corte = time.time() - validade_dias * 86400
+    rows = con.execute(
+        "SELECT id, titulo, url FROM descobertas "
+        "WHERE status='avaliado' AND COALESCE(snowball_em, 0) <= ? "
+        "ORDER BY COALESCE(snowball_em, 0) ASC, score DESC, id DESC "
+        "LIMIT ?", (corte, limite)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def snowball_marcar(con, ids):
+    if not ids:
+        return
+    con.executemany(
+        "UPDATE descobertas SET snowball_em=? WHERE id=?",
+        [(time.time(), i) for i in ids])
+    con.commit()
 
 
 def descobertas_pendentes_sintese(con, limite):

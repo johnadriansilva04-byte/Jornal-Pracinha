@@ -8,13 +8,13 @@ no OpenAlex pelo DOI/título, e puxa referências + citantes.
 Cada item volta como descoberta normal — dedup e triagem do
 funil cuidam do resto.
 """
-import json
 import urllib.parse
 
 from . import base
-from .. import db
+from .. import config, db
 
 API = "https://api.openalex.org"
+TETO_ITENS = 25
 
 
 def _abstract(inv):
@@ -42,7 +42,7 @@ def _work_item(w):
     }
 
 
-def _openalex_id(con, desc):
+def _openalex_id(desc):
     """Resolve a descoberta num work id do OpenAlex via DOI ou
     título. Devolve o id ('W...') ou None."""
     url = desc.get("url") or ""
@@ -53,7 +53,9 @@ def _openalex_id(con, desc):
         doi = url.split("doi.org/")[-1].split("?")[0].strip("/")
     if doi:
         try:
-            d = base.http_json(f"{API}/works/https://doi.org/{doi}")
+            d = base.http_json(
+                f"{API}/works/https://doi.org/"
+                f"{urllib.parse.quote(doi, safe='/')}")
             if d.get("id"):
                 return d["id"]
         except Exception:
@@ -74,18 +76,29 @@ def _openalex_id(con, desc):
     return None
 
 
+def _adicionar(itens, vistos, w):
+    """Normaliza e enfileira; item sem URL ou sem título não entra."""
+    it = _work_item(w)
+    if not it["url"] or not it["titulo"]:
+        return
+    if it["url"] in vistos:
+        return
+    vistos.add(it["url"])
+    itens.append(it)
+
+
 def coletar(fonte, con):
-    """Para cada descoberta avaliada, segue referências e
-    citantes no OpenAlex. Teto por ciclo pra não estourar."""
-    sementes = con.execute(
-        "SELECT id, titulo, url FROM descobertas "
-        "WHERE status='avaliado' ORDER BY id DESC LIMIT 4"
-    ).fetchall()
+    """Para cada semente ainda não trabalhada, segue referências e
+    citantes no OpenAlex. Semente marcada depois da tentativa: erro
+    de rede não vira laço infinito, e a janela de atualização traz
+    a semente de volta quando a literatura crescer."""
+    sementes = db.sementes_snowball(con, config.SNOWBALL_SEMENTES,
+                                    config.SNOWBALL_REFRESH_DIAS)
     if not sementes:
         return []
     itens, vistos = [], set()
     for s in sementes:
-        wid = _openalex_id(con, dict(s))
+        wid = _openalex_id(s)
         if not wid:
             continue
         # referências (o que o trabalho cita)
@@ -101,9 +114,7 @@ def coletar(fonte, con):
                         f"{API}/works/{urllib.parse.quote(ref, safe='')}"
                         "?select=id,title,doi,publication_year,"
                         "abstract_inverted_index,cited_by_count")
-                    it = _work_item(w)
-                    if it["url"] not in vistos:
-                        vistos.add(it["url"]); itens.append(it)
+                    _adicionar(itens, vistos, w)
                 except Exception:
                     continue
         except Exception:
@@ -116,9 +127,8 @@ def coletar(fonte, con):
                 "title,doi,publication_year,abstract_inverted_index,"
                 "cited_by_count")
             for w in d.get("results") or []:
-                it = _work_item(w)
-                if it["url"] not in vistos:
-                    vistos.add(it["url"]); itens.append(it)
+                _adicionar(itens, vistos, w)
         except Exception:
             continue
-    return itens[:25]
+    db.snowball_marcar(con, [s["id"] for s in sementes])
+    return itens[:TETO_ITENS]
