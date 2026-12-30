@@ -23,7 +23,8 @@ Segredos: `.env` (ver `.env.example`) ou cofre do Pracinha
   (archive.org, Google Books, HathiTrust, OpenAlex, DOAJ, Europe PMC),
   `crossref.py`, `zenodo.py`, `zenodo_proprio.py` (acervo do doutor),
   `snowball.py` (segue referências e citantes das descobertas já
-  validadas, via OpenAlex), `base.py`
+  validadas, via OpenAlex), `repos.py` (Semantic Scholar,
+  OpenAIRE, Open Library), `base.py`
 - `dc/vocabulario.py` — lê os artigos e monta o vocabulário de
   busca: palavras-chave e títulos de seção sempre; com LLM, também
   caso concreto, conceito operacional e limite admitido (cache por

@@ -16,7 +16,7 @@ CONECTORES = {}
 
 def _carregar_conectores():
     # registro explícito: nome_da_fonte -> função coletar()
-    from .coleta import (acervos, crossref, dou, gdelt,
+    from .coleta import (acervos, crossref, dou, gdelt, repos,
                          snowball, zenodo, zenodo_proprio)
     return {"gdelt-global": gdelt.coletar,
             "gdelt-br": gdelt.coletar,
@@ -31,7 +31,10 @@ def _carregar_conectores():
             "openalex": acervos.coletar_openalex,
             "doaj": acervos.coletar_doaj,
             "europe-pmc": acervos.coletar_europe_pmc,
-            "snowball": snowball.coletar}
+            "snowball": snowball.coletar,
+            "semantic-scholar": repos.coletar_semantic_scholar,
+            "openaire": repos.coletar_openaire,
+            "openlibrary": repos.coletar_openlibrary}
 
 
 def _meta_get(con, chave, padrao=""):
@@ -211,6 +214,14 @@ def _coletar(con, conectores):
             h = base.url_hash(item.get("url") or "")
             if not h or db.url_ja_existe(con, h):
                 continue
+            # dedup por DOI: preprint e versão publicada do mesmo
+            # artigo são o mesmo documento — entra uma vez só
+            payload_item = item.get("payload") if isinstance(item.get("payload"), dict) else {}
+            doi = db.doi_normalizar(
+                item.get("url") or "") or db.doi_normalizar(
+                payload_item.get("doi") or "")
+            if doi and db.doi_existe(con, doi):
+                continue
             fid = db.fonte_id(con, fonte["nome"])
             tese = db.tese_ativa(con)
             score, rel, tipo = agente.avaliar(
@@ -229,6 +240,7 @@ def _coletar(con, conectores):
                 score=score, status="novo",
                 tese_id=tese["id"] if tese else None,
                 relevancia=rel,
+                doi=doi,
                 payload=json.dumps(item.get("payload") or {},
                                    ensure_ascii=False))
             if not did:

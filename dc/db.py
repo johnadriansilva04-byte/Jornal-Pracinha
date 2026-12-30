@@ -5,6 +5,7 @@ e pesquisa privada (teses/ramos/avaliações, por conta — hoje só a
 sua; account_id já nasce na tabela pra multi-usuário futuro).
 """
 import json
+import re
 import sqlite3
 import time
 from pathlib import Path
@@ -52,6 +53,7 @@ CREATE TABLE IF NOT EXISTS descobertas(
   data_evento TEXT DEFAULT '',
   pais TEXT DEFAULT '',
   lingua TEXT DEFAULT '',
+  doi TEXT DEFAULT '',
   score INTEGER DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'novo',
   tese_id INTEGER REFERENCES teses(id),
@@ -165,6 +167,10 @@ def iniciar():
             con.execute(f"ALTER TABLE vinculos ADD COLUMN {col} TEXT DEFAULT ''")
         except sqlite3.OperationalError:
             pass
+    try:
+        con.execute("ALTER TABLE descobertas ADD COLUMN doi TEXT DEFAULT ''")
+    except sqlite3.OperationalError:
+        pass
     try:
         con.execute(
             "ALTER TABLE descobertas ADD COLUMN snowball_em REAL DEFAULT 0")
@@ -315,6 +321,29 @@ def marcar_run(con, fonte):
     con.execute("UPDATE fontes SET ultimo_run=? WHERE id=?",
                 (time.time(), fonte["id"]))
     con.commit()
+
+
+_DOI_RE = re.compile(r"10\.\d{4,9}/[^\s\"'<>]+", re.I)
+
+
+def doi_normalizar(texto):
+    """Extrai DOI de URL, payload ou texto livre. None se não houver."""
+    if not texto:
+        return ""
+    m = _DOI_RE.search(str(texto))
+    if not m:
+        return ""
+    doi = m.group(0).strip().rstrip(".,;)").lower()
+    return doi
+
+
+def doi_existe(con, doi):
+    if not doi:
+        return False
+    row = con.execute(
+        "SELECT 1 FROM descobertas WHERE doi=? LIMIT 1",
+        (doi,)).fetchone()
+    return row is not None
 
 
 def url_ja_existe(con, url_hash):

@@ -66,7 +66,11 @@ def ler(descoberta):
     if b"%PDF" in bruto[:1024]:
         destino = pasta / "documento.pdf"
         destino.write_bytes(bruto)
-        return "", str(destino), "pdf sem parser"
+        texto = _texto_pdf(destino)
+        if texto:
+            return texto, str(destino), ""
+        return "", str(destino), ("pdf sem camada de texto "
+                                  "(escaneado: precisa OCR)")
 
     destino = pasta / "pagina.html"
     destino.write_bytes(bruto)
@@ -111,3 +115,25 @@ def apagar(tmp_path):
     pasta = config.STORAGE / str(tmp_path)
     if pasta.name.startswith("tmp-"):
         shutil.rmtree(pasta, ignore_errors=True)
+
+
+def _texto_pdf(caminho, max_paginas=15):
+    """Extrai a camada de texto do PDF com pypdf — zero token.
+    PDF escaneado (sem texto) devolve vazio e o chamador marca
+    sem_leitura; OCR de verdade precisaria de tesseract."""
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        return ""
+    try:
+        leitor = PdfReader(str(caminho))
+        partes = []
+        for i, pagina in enumerate(leitor.pages[:max_paginas]):
+            try:
+                partes.append(pagina.extract_text() or "")
+            except Exception:
+                continue
+        texto = "\n\n".join(p for p in partes if p).strip()
+        return texto
+    except Exception:
+        return ""

@@ -80,6 +80,14 @@ FONTES_INICIAIS = [
      "científico", 720, "en"),
     ("snowball", "acervo", "https://api.openalex.org",
      "científico", 720, "multi"),
+    # repositórios e literatura aberta
+    ("semantic-scholar", "acervo",
+     "https://api.semanticscholar.org", "científico",
+     720, "multi"),
+    ("openaire", "acervo", "https://api.openaire.eu",
+     "acervo", 1440, "multi"),
+    ("openlibrary", "acervo", "https://openlibrary.org",
+     "acervo", 1440, "multi"),
 ]
 
 
