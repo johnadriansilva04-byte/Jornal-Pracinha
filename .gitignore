@@ -1,0 +1,5 @@
+.env
+datacenter.db*
+worker.log
+__pycache__/
+*.pyc
