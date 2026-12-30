@@ -15,6 +15,7 @@ tese, não lista digitada por ninguém.
 import hashlib
 import json
 import re
+import time
 
 from . import config, db, llm
 
@@ -175,17 +176,24 @@ def minerar_llm(texto_md, titulo=""):
 
 
 def _llm_do_artigo(con, texto, titulo):
-    """Cache por conteúdo: artigo não editado não custa token."""
+    """Cache por conteúdo: artigo não editado não custa token.
+    Falha também cacheia (6h) — senão cada ciclo martela a API
+    com 429 quando o modelo está fora."""
     chave = _hash((config.LLM_MODEL or "") + "\n" + texto)
     guardado = _cache_ler(con, chave)
-    if guardado is not None:
+    if isinstance(guardado, dict) and "_falha_ate" in guardado:
+        if guardado["_falha_ate"] > time.time():
+            return None
+    elif guardado is not None:
         return guardado
     try:
         dados = minerar_llm(texto, titulo)
     except Exception as exc:
         print("[vocabulario] LLM falhou: " + str(exc), flush=True)
-        return None
+        dados = None
     if dados is None:
+        _cache_gravar(con, chave,
+                      {"_falha_ate": time.time() + 6 * 3600})
         return None
     _cache_gravar(con, chave, dados)
     return dados
@@ -232,7 +240,7 @@ def atualizar(con):
              "secoes": _unico([secoes]),
              "casos": _unico([casos], 24),
              "limites": _unico([limites], 12),
-             "nomes": _unico([casos, nomes], 60)}
+             "nomes": _unico([casos, nomes], 96)}
     con.execute(
         "INSERT INTO meta(chave,valor) VALUES(?,?) "
         "ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor",

@@ -175,6 +175,9 @@ def test_tese_e_lida_no_boot(tmp_path, monkeypatch):
     faz o motor buscar o que a TESE diz, não o que alguém digitou."""
     from dc import main
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    monkeypatch.setattr(config, "LLM_BASE_URL", "")
+    monkeypatch.setattr(config, "LLM_API_KEY", "")
+    monkeypatch.setattr(config, "LLM_MODEL", "")
     db.iniciar()
     con = db.conectar()
     vocab = main._ler_tese(con)
@@ -248,6 +251,9 @@ def test_snowball_rotacao_cobre_o_acervo(tmp_path, monkeypatch):
     tem que passar por todos, inclusive o caso do pé da lista."""
     from dc import main, vocabulario
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    monkeypatch.setattr(config, "LLM_BASE_URL", "")
+    monkeypatch.setattr(config, "LLM_API_KEY", "")
+    monkeypatch.setattr(config, "LLM_MODEL", "")
     db.iniciar()
     con = db.conectar()
     main._ler_tese(con)
@@ -328,6 +334,9 @@ def test_sem_llm_o_vocabulario_vem_do_texto(tmp_path, monkeypatch):
     títulos de seção, tudo lido do artigo."""
     from dc import main
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    monkeypatch.setattr(config, "LLM_BASE_URL", "")
+    monkeypatch.setattr(config, "LLM_API_KEY", "")
+    monkeypatch.setattr(config, "LLM_MODEL", "")
     db.iniciar()
     con = db.conectar()
     vocab = main._ler_tese(con)
