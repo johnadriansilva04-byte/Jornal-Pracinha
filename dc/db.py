@@ -61,6 +61,17 @@ CREATE TABLE IF NOT EXISTS descobertas(
   payload TEXT DEFAULT '{}',
   criado_em REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS despacho(
+  id INTEGER PRIMARY KEY,
+  descoberta_id INTEGER,
+  url_hash TEXT UNIQUE,
+  titulo TEXT DEFAULT '',
+  doi TEXT DEFAULT '',
+  url TEXT DEFAULT '',
+  fonte TEXT DEFAULT '',
+  motivo TEXT DEFAULT '',
+  criado_em REAL NOT NULL
+);
 CREATE INDEX IF NOT EXISTS ix_desc_score ON descobertas(score DESC);
 CREATE INDEX IF NOT EXISTS ix_desc_status ON descobertas(status);
 CREATE VIRTUAL TABLE IF NOT EXISTS desc_fts USING fts5(
@@ -159,9 +170,33 @@ def iniciar():
             "ALTER TABLE descobertas ADD COLUMN snowball_em REAL DEFAULT 0")
     except sqlite3.OperationalError:
         pass
+    _migrar(con)
     con.commit()
     _semente(con)
     con.close()
+
+
+def _colunas(con, tabela):
+    return {r["name"] for r in con.execute(
+        f"PRAGMA table_info({tabela})").fetchall()}
+
+
+def _migrar(con):
+    """ALTER TABLE aditivo: banco antigo ganha coluna nova sem
+    perder descoberta nenhuma."""
+    novas = {
+        "descobertas": [("texto", "TEXT DEFAULT ''"),
+                        ("lido_em", "REAL DEFAULT 0"),
+                        ("tmp_path", "TEXT DEFAULT ''"),
+                        ("motivo", "TEXT DEFAULT ''")],
+    }
+    for tabela, colunas in novas.items():
+        existentes = _colunas(con, tabela)
+        for nome, tipo in colunas:
+            if nome not in existentes:
+                con.execute(f"ALTER TABLE {tabela} ADD COLUMN "
+                            f"{nome} {tipo}")
+    con.commit()
 
 
 def _semente(con):
@@ -299,16 +334,91 @@ def inserir_descoberta(con, **kw):
     return cur.lastrowid if cur.rowcount else 0
 
 
-def pendentes_digest(con, limite=10):
+def pendentes_digest(con, limite=10, incluir_lidos=False):
+    """O que vai pro Telegram.
+
+    Com sintetizador ativo, só o que ele aprovou ('avaliado') —
+    é o funil que o dono pediu: coletar, ler, triar, e só então
+    avisar. Sem LLM, o 'lido' que passou do limiar entra direto,
+    senão o acervo local nunca fala.
+    """
+    status = "d.status='avaliado'"
+    if incluir_lidos:
+        status = "(d.status='avaliado' OR d.status='lido')"
     rows = con.execute(
         "SELECT d.*, f.nome AS fonte_nome, f.credibilidade, f.tipo "
         "AS fonte_tipo, t.titulo AS tese_titulo FROM descobertas d "
         "JOIN fontes f ON f.id=d.fonte_id "
         "LEFT JOIN teses t ON t.id=d.tese_id "
-        "WHERE d.status='novo' AND d.score>=? "
+        "WHERE " + status + " AND d.score>=? "
         "ORDER BY d.score DESC LIMIT ?",
         (config.LIMIAR, limite)).fetchall()
     return [dict(r) for r in rows]
+
+
+def pendentes_sintese(con):
+    """Quantas descobertas lidas esperam triagem."""
+    return con.execute(
+        "SELECT COUNT(*) FROM descobertas "
+        "WHERE status IN ('novo','lido')").fetchone()[0]
+
+
+def marcar_lido(con, descoberta_id, texto, tmp_path, score,
+                relevancia, motivo=""):
+    """Guarda o texto extraído e o score recalculado SOBRE ele."""
+    con.execute(
+        "UPDATE descobertas SET texto=?, tmp_path=?, lido_em=?, "
+        "score=?, relevancia=?, motivo=?, status='lido' WHERE id=?",
+        (texto, str(tmp_path or ""), time.time(), int(score),
+         relevancia or "", motivo or "", descoberta_id))
+    con.commit()
+
+
+def marcar_sem_leitura(con, descoberta_id, motivo):
+    """Não deu pra ler (paywall, PDF ilegível): guarda o porquê e
+    deixa fora do digest — título sozinho não é prova."""
+    con.execute(
+        "UPDATE descobertas SET status='sem_leitura', motivo=? "
+        "WHERE id=?", (motivo or "", descoberta_id))
+    con.commit()
+
+
+def descartar(con, descoberta_id, motivo=""):
+    con.execute(
+        "UPDATE descobertas SET status='descartado', motivo=? "
+        "WHERE id=?", (motivo or "descartado pelo dono",
+                       descoberta_id))
+    con.commit()
+
+
+def rascunhar(con, descoberta_id, motivo=""):
+    """Rascunho: some o corpo, fica só a ficha de despacho —
+    título, DOI/URL, hash. Serve pra não voltar e não duplicar."""
+    row = con.execute("SELECT * FROM descobertas WHERE id=?",
+                      (descoberta_id,)).fetchone()
+    if not row:
+        return False
+    payload = {}
+    try:
+        payload = json.loads(row["payload"] or "{}")
+    except Exception:
+        payload = {}
+    doi = (payload.get("doi") or payload.get("DOI")
+           or row["url"] or "")
+    con.execute(
+        "INSERT OR IGNORE INTO despacho(descoberta_id, url_hash, "
+        "titulo, doi, url, fonte, motivo, criado_em) "
+        "VALUES(?,?,?,?,?,?,?,?)",
+        (descoberta_id, row["url_hash"], row["titulo"] or "",
+         str(doi), row["url"] or "",
+         str(payload.get("fonte_gdelt") or ""),
+         motivo or "rascunho do dono", time.time()))
+    con.execute(
+        "UPDATE descobertas SET status='rascunho', texto='', "
+        "tmp_path='', motivo=? WHERE id=?",
+        (motivo or "rascunho do dono", descoberta_id))
+    con.commit()
+    return True
 
 
 def marcar_notificado(con, ids):
@@ -490,7 +600,8 @@ def descobertas_pendentes_sintese(con, limite):
     rows = con.execute(
         "SELECT d.*, f.nome AS fonte_nome, f.credibilidade "
         "FROM descobertas d JOIN fontes f ON f.id=d.fonte_id "
-        "WHERE d.status='novo' ORDER BY d.score DESC LIMIT ?",
+        "WHERE d.status IN ('novo','lido') "
+        "ORDER BY d.score DESC LIMIT ?",
         (limite,)).fetchall()
     return [dict(r) for r in rows]
 

@@ -38,6 +38,25 @@ Segredos: `.env` (ver `.env.example`) ou cofre do Pracinha
 - `storage/doc-<id>/` — snapshots arquivados
 - `tests/test_smoke.py` — smoke sem rede (precisa pytest ou rodar na mão)
 
+## O funil (a ordem importa)
+
+```
+coleta -> leitura (texto, sem token) -> síntese (triagem + mapa)
+       -> digest no Telegram -> Arquivar | Rascunho | Descartar
+```
+
+- `dc/leitura.py` baixa o candidato e extrai o texto ANTES de
+  avisar o dono. Pontua-se o texto, não o título.
+- `main._coletar` lê até `LEITURA_MAX_CICLO` por ciclo, só o que
+  passou de `LEITURA_MIN_SCORE`. Paywall/PDF -> `sem_leitura`.
+- Logo depois de coletar, o worker roda `sintese.rodar` — o
+  Telegram só recebe o que a triagem aprovou (`avaliado`). Sem
+  LLM, o `lido` acima do limiar entra direto.
+- Decisão do dono: `arc:` promove o arquivo já baixado (não
+  baixa de novo), `rsc:` apaga o corpo e guarda ficha em
+  `despacho` (título, DOI/URL, hash), `des:` apaga e mantém o
+  hash pra nunca voltar.
+
 ## Como a tese entra no motor
 
 `storage/*.md` -> `obras` (db.sincronizar_obras) -> `paragrafos`

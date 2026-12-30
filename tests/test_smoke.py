@@ -337,3 +337,117 @@ def test_sem_llm_o_vocabulario_vem_do_texto(tmp_path, monkeypatch):
     assert any(s in vocab["pt"] for s in vocab["secoes"])
     assert "eugenia burocrática" in vocab["pt"]
     con.close()
+
+
+def test_leitura_extrai_texto_de_html():
+    """HTML sujo vira texto: sem script, sem tag, sem entidade."""
+    from dc import leitura
+    bruto = (b"<html><head><title>x</title><style>a{}</style></head>"
+             b"<body><script>var x=1</script>"
+             b"<p>Hospital Col&ocirc;nia de Barbacena</p>"
+             b"<p>60 mil mortos</p></body></html>")
+    texto = leitura.texto_de_html(bruto)
+    assert "Hospital Colônia de Barbacena" in texto
+    assert "60 mil mortos" in texto
+    assert "var x" not in texto
+    assert "<p>" not in texto
+
+
+def test_coleta_le_antes_de_avisar(tmp_path, monkeypatch):
+    """O candidato é baixado, lido e pontuado SOBRE o texto antes
+    de virar mensagem — e sem gastar token."""
+    from dc import leitura, main
+    from dc.coleta import base as coleta_base
+
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    monkeypatch.setattr(config, "STORAGE", tmp_path / "storage")
+    config.STORAGE.mkdir(parents=True, exist_ok=True)
+    db.iniciar()
+    con = db.conectar()
+    main._ler_tese(con)
+
+    corpo = ("Hospital Colônia de Barbacena abrigou 5.000 pessoas "
+             "e a eugenia burocrática segue no cadastro: exclusão "
+             "civil, filtragem documental, cidadania regulada, "
+             "estado de exceção. ")
+    html = "<html><body><p>" + corpo * 4 + "</p></body></html>"
+
+    def fake_get(url, timeout=30):
+        return html.encode()
+
+    monkeypatch.setattr(leitura.base, "http_get", fake_get)
+
+    item = {"url": "https://exemplo.test/materia",
+            "titulo": "Barbacena: eugenia burocrática no cadastro",
+            "resumo": "", "trecho": "", "tipo": "noticia",
+            "data_pub": "", "data_evento": "", "pais": "",
+            "lingua": "pt", "payload": {}}
+    fonte = {"nome": "gdelt-br", "credibilidade": "jornalismo"}
+    did = db.inserir_descoberta(
+        con, fonte_id=db.fonte_id(con, "gdelt-br"),
+        url=item["url"], url_hash=coleta_base.url_hash(item["url"]),
+        titulo=item["titulo"], score=40, status="novo",
+        tese_id=(db.tese_ativa(con) or {})["id"], criado_em=0)
+
+    assert main._ler_descoberta(con, did, item, fonte) is True
+    row = con.execute("SELECT * FROM descobertas WHERE id=?",
+                      (did,)).fetchone()
+    assert row["status"] == "lido"
+    assert "Hospital Colônia de Barbacena" in row["texto"]
+    assert row["tmp_path"], "não guardou onde baixou"
+    assert (config.STORAGE / row["tmp_path"]).exists()
+    con.close()
+
+
+def test_digest_so_depois_da_triagem(tmp_path, monkeypatch):
+    """Sem triagem, 'lido' não vira mensagem quando há LLM; com
+    LLM fora, o lido acima do limiar entra (modo local)."""
+    from dc import main
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    db.iniciar()
+    con = db.conectar()
+    did = db.inserir_descoberta(
+        con, fonte_id=db.fonte_id(con, "gdelt-br"),
+        url="https://exemplo.test/a", url_hash="h1",
+        titulo="t", score=90, status="novo",
+        tese_id=(db.tese_ativa(con) or {})["id"], criado_em=0)
+    db.marcar_lido(con, did, "texto lido", "", 90, "fala")
+
+    assert db.pendentes_digest(con) == []
+    assert len(db.pendentes_digest(con, incluir_lidos=True)) == 1
+    con.close()
+
+
+def test_rascunho_guarda_so_a_ficha(tmp_path, monkeypatch):
+    """Rascunho: corpo apagado, ficha de despacho com hash e DOI —
+    o item não volta e não duplica."""
+    from dc import leitura, main
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    monkeypatch.setattr(config, "STORAGE", tmp_path / "storage")
+    config.STORAGE.mkdir(parents=True, exist_ok=True)
+    db.iniciar()
+    con = db.conectar()
+    pasta = leitura.pasta_tmp(7)
+    (pasta / "pagina.html").write_text("<p>x</p>", encoding="utf-8")
+
+    did = db.inserir_descoberta(
+        con, fonte_id=db.fonte_id(con, "gdelt-br"),
+        url="https://exemplo.test/r", url_hash="h7",
+        titulo="Materia", score=80, status="novo",
+        payload='{"doi": "10.1234/abc"}',
+        tese_id=(db.tese_ativa(con) or {})["id"], criado_em=0)
+    db.marcar_lido(con, did, "corpo inteiro", pasta, 80, "fala")
+
+    leitura.apagar(pasta)
+    assert db.rascunhar(con, did) is True
+    assert not pasta.exists()
+
+    ficha = con.execute("SELECT * FROM despacho WHERE descoberta_id=?",
+                        (did,)).fetchone()
+    assert ficha["doi"] == "10.1234/abc"
+    assert ficha["url_hash"] == "h7"
+    row = con.execute("SELECT * FROM descobertas WHERE id=?",
+                      (did,)).fetchone()
+    assert row["status"] == "rascunho"
+    assert row["texto"] == ""
+    con.close()

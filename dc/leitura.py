@@ -1,54 +1,113 @@
-"""Leitor de documentos sob demanda.
+"""Leitura barata: baixa e extrai o texto ANTES de perguntar.
 
-O sintetizador não se contenta com título+trecho: quando um item
-vai pra LLM, a gente baixa a página, limpa o HTML e manda um
-excerto do conteúdo real. Falhou? Cai pro metadado — a coleta
-nunca trava por causa de um site chato.
+Sem LLM, sem token, sem dependência. HTML vira texto por regex;
+PDF fica como bytes (a stdlib não tem parser) e o título segue
+respondendo por ele. O texto extraído é o que o agente pontua —
+o motor para de julgar pelo título.
+
+Baixa para storage/tmp-<id>/ e não para o acervo: se o doutor
+descartar, apaga; se arquivar, o mesmo arquivo é promovido sem
+baixar de novo; se rascunhar, some o corpo e fica a ficha.
 """
+import html
 import re
 import urllib.request
 
 from . import config
+from .coleta import base
 
-UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-      "DatacenterPracinha/0.1 (+pesquisa)")
-MAX_BYTES = 400_000
-EXCERTO = 2200
-
-_TAG = re.compile(r"<[^>]+>")
 _SCRIPT = re.compile(
-    r"<(script|style|noscript|svg)[^>]*>.*?</\1>", re.S | re.I)
-_ESPACO = re.compile(r"\s+")
+    r"<(script|style|noscript|svg|iframe|form)[^>]*>.*?</\1>",
+    re.I | re.S)
+_COMENTARIO = re.compile(r"<!--.*?-->", re.S)
+_BLOCO = re.compile(r"</?(p|div|br|li|h[1-6]|tr|section|article)\b[^>]*>",
+                    re.I)
+_TAG = re.compile(r"<[^>]+>")
+_ESPACO = re.compile(r"[ \t\r\f\v]+")
+_LINHAS = re.compile(r"\n{3,}")
 
 
-def excerto(url, limite=EXCERTO):
-    """Devolve texto limpo da página ou '' se não der."""
-    if not url or not url.startswith("http"):
-        return ""
+def texto_de_html(bruto):
+    """HTML cru -> texto legível, sem navegação nem script."""
+    if isinstance(bruto, bytes):
+        bruto = bruto.decode("utf-8", "ignore")
+    t = _COMENTARIO.sub(" ", bruto)
+    t = _SCRIPT.sub(" ", t)
+    t = _BLOCO.sub("\n", t)
+    t = _TAG.sub(" ", t)
+    t = html.unescape(t)
+    t = _ESPACO.sub(" ", t)
+    t = "\n".join(linha.strip() for linha in t.split("\n"))
+    return _LINHAS.sub("\n\n", t).strip()
+
+
+def pasta_tmp(descoberta_id):
+    pasta = config.STORAGE / f"tmp-{descoberta_id}"
+    pasta.mkdir(parents=True, exist_ok=True)
+    return pasta
+
+
+def ler(descoberta):
+    """Baixa e extrai. Devolve (texto, caminho, motivo).
+
+    texto vazio + motivo preenchido = não deu pra ler (paywall,
+    PDF, página só de JS). O chamador decide o que fazer.
+    """
+    did = descoberta["id"]
+    url = descoberta.get("url") or ""
+    if not url:
+        return "", "", "sem url"
     try:
-        req = urllib.request.Request(url, headers={
-            "User-Agent": UA,
-            "Accept": "text/html,application/xhtml+xml",
-        })
-        with urllib.request.urlopen(req, timeout=12) as r:
-            ctype = (r.headers.get("Content-Type") or "")
-            if "html" not in ctype and "text" not in ctype:
-                return ""  # pdf/binário: fase de arquivamento
-            bruto = r.read(MAX_BYTES)
-    except Exception:
-        return ""
-    txt = bruto.decode("utf-8", errors="ignore")
-    txt = _SCRIPT.sub(" ", txt)
-    txt = _TAG.sub(" ", txt)
-    import html as _html
-    txt = _html.unescape(txt)
-    txt = _ESPACO.sub(" ", txt).strip()
-    return txt[:limite]
+        bruto = base.http_get(url, timeout=30)
+    except Exception as exc:
+        return "", "", "download falhou: " + str(exc)[:120]
+
+    pasta = pasta_tmp(did)
+    if b"%PDF" in bruto[:1024]:
+        destino = pasta / "documento.pdf"
+        destino.write_bytes(bruto)
+        return "", str(destino), "pdf sem parser"
+
+    destino = pasta / "pagina.html"
+    destino.write_bytes(bruto)
+    texto = texto_de_html(bruto)
+    if len(texto) < config.LEITURA_MIN_CHARS:
+        return "", str(destino), (f"texto curto ({len(texto)} chars): "
+                                  "paywall ou página só de script")
+    return texto, str(destino), ""
 
 
-def enriquece(item):
-    """Acrescenta 'conteudo' ao item se a página abrir."""
-    exc = excerto(item.get("url") or "")
-    if exc:
-        item["conteudo"] = exc
-    return item
+def promover(tmp_path, descoberta_id):
+    """Move o que já foi baixado pro acervo definitivo."""
+    import json
+    import shutil
+    import time
+
+    origem = config.STORAGE / str(tmp_path) if tmp_path else None
+    if not origem or not origem.exists():
+        return None
+    pasta = config.STORAGE / f"doc-{descoberta_id}"
+    pasta.mkdir(parents=True, exist_ok=True)
+    for arq in origem.iterdir():
+        shutil.move(str(arq), str(pasta / arq.name))
+    try:
+        origem.rmdir()
+    except OSError:
+        pass
+    meta = {"id": descoberta_id, "promovido_em": time.time(),
+            "origem": "leitura previa"}
+    (pasta / "meta.json").write_text(
+        json.dumps(meta, ensure_ascii=False, indent=2),
+        encoding="utf-8")
+    return str(pasta)
+
+
+def apagar(tmp_path):
+    """Descarta o corpo baixado (descartar/rascunhar)."""
+    import shutil
+
+    if not tmp_path:
+        return
+    pasta = config.STORAGE / str(tmp_path)
+    if pasta.name.startswith("tmp-"):
+        shutil.rmtree(pasta, ignore_errors=True)

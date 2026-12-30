@@ -134,6 +134,14 @@ if not (LLM_BASE_URL and LLM_API_KEY):
 
 LIMIAR = int(_get("LIMIAR_RELEVANCIA") or 55)
 
+# Leitura antes de perguntar: baixa e extrai o texto do candidato
+# ANTES de avisar o dono — sem LLM, sem token. Só desce a página
+# quem passa do corte de título (LEITURA_MIN_SCORE) e só até
+# LEITURA_MAX_CICLO por ciclo, pra não virar raspador de site.
+LEITURA_MIN_SCORE = int(_get("LEITURA_MIN_SCORE") or 30)
+LEITURA_MAX_CICLO = int(_get("LEITURA_MAX_CICLO") or 12)
+LEITURA_MIN_CHARS = int(_get("LEITURA_MIN_CHARS") or 400)
+
 # Modo acúmulo (fase 1): o coletor guarda TUDO em silêncio — link,
 # título, resumo, trecho, fonte, data. Sem digest, sem LLM por item.
 # O sintetizador (fase 2) lê o acervo em lote e só então fala.

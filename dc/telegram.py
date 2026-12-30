@@ -65,7 +65,10 @@ def digest(descobertas):
     botoes = []
     for d in achados:
         fala = d.get("relevancia") or ""
-        trecho = (d.get("trecho") or "")[:180]
+        # trecho do TEXTO lido, não do título: o doutor decide
+        # sabendo o que tem dentro
+        corpo = (d.get("texto") or d.get("trecho") or "")
+        trecho = " ".join(corpo.split())[:240]
         partes.append(
             "\n📄 <b>" + _esc(d.get("titulo") or "(sem título)")
             + "</b>\n🗣️ " + _esc(fala) + "\n🔗 <a href=\""
@@ -73,8 +76,14 @@ def digest(descobertas):
             + _esc(d.get("fonte_nome") or "") + " ("
             + _esc(d.get("credibilidade") or "?") + ")\n"
             + ("💬 <i>" + _esc(trecho) + "…</i>\n" if trecho else ""))
-        botoes.append([{"text": "📥 Arquivar #" + str(d["id"]),
-                        "callback_data": "arc:" + str(d["id"])}])
+        did = str(d["id"])
+        botoes.append([
+            {"text": "📥 Arquivar #" + did,
+             "callback_data": "arc:" + did},
+            {"text": "📝 Rascunho",
+             "callback_data": "rsc:" + did},
+            {"text": "🗑 Descartar",
+             "callback_data": "des:" + did}])
     botoes.append([{"text": "🔎 Buscar no acervo",
                     "callback_data": "busca"}])
     texto = "".join(partes)[:4000]

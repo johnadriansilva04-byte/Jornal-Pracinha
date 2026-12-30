@@ -72,6 +72,7 @@ def _termos(item):
     """Palavras com peso da descoberta pro match FTS."""
     corpo = " ".join(str(item.get(k) or "")
                      for k in ("titulo", "resumo", "trecho"))
+    corpo += " " + str(item.get("texto") or "")[:4000]
     toks = re.findall(r"[a-záàâãéêíóôõúç]{5,}", corpo.lower())
     vistos, saida = set(), []
     for tok in toks:
@@ -87,7 +88,7 @@ def _itens_prompt(itens):
         corpo = " ".join(str(d.get(k) or "")
                          for k in ("titulo", "resumo", "trecho"))
         corpo = re.sub(r"\s+", " ", corpo)[:600]
-        conteudo = str(d.get("conteudo") or "")
+        conteudo = str(d.get("conteudo") or d.get("texto") or "")
         if conteudo:
             corpo += " ||CONTEUDO: " + conteudo[:1800]
         linhas.append(

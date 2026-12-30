@@ -7,8 +7,8 @@ import json
 import sys
 import time
 
-from . import (agente, arquivo, config, db, paragrafos,
-               sintese, telegram, vocabulario)
+from . import (agente, arquivo, config, db, leitura, llm,
+               paragrafos, sintese, telegram, vocabulario)
 from .coleta import base
 
 CONECTORES = {}
@@ -81,7 +81,11 @@ def _processar_comandos(con, offset):
                 (did,)).fetchone()
             if not row:
                 continue
-            caminho, msg = arquivo.arquivar(dict(row))
+            # já foi baixado na leitura: promove, não baixa de novo
+            caminho = leitura.promover(row["tmp_path"], did)
+            msg = "ok"
+            if not caminho:
+                caminho, msg = arquivo.arquivar(dict(row))
             if caminho:
                 db.arquivar(con, did, caminho)
                 telegram.avisar(
@@ -89,6 +93,38 @@ def _processar_comandos(con, offset):
                     f"💾 <code>{caminho}</code>")
             else:
                 telegram.avisar(f"⚠️ Arquivo #{did} falhou: {msg}")
+        elif dados.startswith("des:"):
+            try:
+                did = int(dados.split(":", 1)[1])
+            except ValueError:
+                continue
+            row = con.execute(
+                "SELECT tmp_path FROM descobertas WHERE id=?",
+                (did,)).fetchone()
+            if row:
+                leitura.apagar(row["tmp_path"])
+            db.descartar(con, did)
+            telegram.responder_callback(a.get("query_id") or "",
+                                        "Descartado")
+            telegram.avisar(f"🗑 #{did} descartado. O hash fica "
+                            "guardado: não volta.")
+        elif dados.startswith("rsc:"):
+            try:
+                did = int(dados.split(":", 1)[1])
+            except ValueError:
+                continue
+            row = con.execute(
+                "SELECT tmp_path FROM descobertas WHERE id=?",
+                (did,)).fetchone()
+            if row:
+                leitura.apagar(row["tmp_path"])
+            if db.rascunhar(con, did):
+                telegram.responder_callback(a.get("query_id") or "",
+                                            "Rascunho")
+                telegram.avisar(
+                    f"📝 #{did} em rascunho: guardei só título e "
+                    "DOI/URL na tabela de despacho. O corpo foi "
+                    "apagado.")
         elif dados == "busca":
             telegram.avisar(
                 "🔎 Manda assim: <code>/buscar eugenia</code> "
@@ -135,10 +171,29 @@ def _processar_texto(con, texto):
             f"fontes ativas: {s['fontes']}")
 
 
+def _ler_descoberta(con, did, item, fonte):
+    """Baixa e lê o candidato, e pontua SOBRE o texto — não sobre
+    o título. Sem LLM: extração e heurística, zero token."""
+    texto, caminho, motivo = leitura.ler({"id": did,
+                                          "url": item["url"]})
+    if not texto:
+        db.marcar_sem_leitura(con, did, motivo)
+        return False
+    score, rel, _tipo = agente.avaliar(
+        {**item, "fonte_nome": fonte["nome"],
+         "credibilidade": fonte["credibilidade"],
+         "trecho": texto[:2000]}, con)
+    db.marcar_lido(con, did, texto, caminho, score, rel)
+    return True
+
+
 def _coletar(con, conectores):
-    """Roda os conectores devidos e grava descobertas novas."""
-    from . import db as _db
+    """Roda os conectores devidos, grava descobertas novas e já lê
+    o que passou do corte de título. O doutor só fica sabendo
+    depois de o motor ter lido — e a leitura é local, sem token."""
     novas = 0
+    lidos = 0
+    orcamento = config.LEITURA_MAX_CICLO
     for fonte in db.fontes_devidas(con):
         func = conectores.get(fonte["nome"])
         if not func:
@@ -176,9 +231,19 @@ def _coletar(con, conectores):
                 relevancia=rel,
                 payload=json.dumps(item.get("payload") or {},
                                    ensure_ascii=False))
-            if did:
-                novas += 1
+            if not did:
+                continue
+            novas += 1
+            # leitura antes do aviso: só desce página quem tem
+            # cara de relevante, e só até o orçamento do ciclo
+            if orcamento > 0 and score >= config.LEITURA_MIN_SCORE:
+                orcamento -= 1
+                if _ler_descoberta(con, did, item, fonte):
+                    lidos += 1
         time.sleep(6)  # gentileza com as fontes
+    if lidos:
+        print(f"[coleta] {lidos} documento(s) lido(s) antes de avisar",
+              flush=True)
     return novas
 
 
@@ -225,11 +290,20 @@ def main():
             except Exception:
                 pass
             novas = _coletar(con, conectores)
+            # síntese vem ANTES do aviso: quem chega no Telegram é
+            # o que passou pela triagem, não o que acabou de chegar
+            if llm.configurado() and db.pendentes_sintese(con):
+                try:
+                    sintese.rodar(con)
+                except Exception as exc:
+                    print(f"[datacenter] síntese falhou: {exc}",
+                          flush=True)
             try:
                 sintese.dica_diaria(con)
             except Exception as exc:
                 print(f"[datacenter] dica falhou: {exc}", flush=True)
-            pend = (db.pendentes_digest(con)
+            pend = (db.pendentes_digest(
+                con, incluir_lidos=not llm.configurado())
                     if not config.ACUMULO else [])
             if pend:
                 n = telegram.digest(pend)
