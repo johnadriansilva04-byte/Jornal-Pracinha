@@ -137,3 +137,16 @@ def _texto_pdf(caminho, max_paginas=15):
         return texto
     except Exception:
         return ""
+
+
+def enriquecer(descoberta):
+    """Preenche 'conteudo' pro sintetizador: usa o texto que o
+    funil já leu (descobertas.texto) ou baixa agora pelo mesmo
+    caminho — sem token, só extração local."""
+    if descoberta.get("conteudo") or descoberta.get("texto"):
+        return
+    texto, _caminho, _motivo = ler({
+        "id" : descoberta.get("id") or 0,
+        "url": descoberta.get("url") or ""})
+    if texto:
+        descoberta["conteudo"] = texto
