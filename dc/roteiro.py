@@ -57,10 +57,12 @@ def _evidencias(con):
     dos papéis que viram episódio (prova e casos análogos)."""
     return con.execute(
         "SELECT v.id, v.papel, v.mecanismo, v.classe, v.trecho,"
-        " d.id AS did, d.titulo, d.url, d.fonte, p.texto AS paragrafo"
+        " d.id AS did, d.titulo, d.url, f.nome AS fonte,"
+        " p.texto AS paragrafo"
         " FROM vinculos v"
         " JOIN catalogos c ON c.id = v.catalogo_id"
         " JOIN descobertas d ON d.id = v.descoberta_id"
+        " JOIN fontes f ON f.id = d.fonte_id"
         " LEFT JOIN paragrafos p ON p.id = v.paragrafo_id"
         " WHERE v.status='aprovado' AND c.status='aprovado'"
         " AND v.papel IN ('sustenta','contradiz','complementa','analogia')"

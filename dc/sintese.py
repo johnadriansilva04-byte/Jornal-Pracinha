@@ -516,7 +516,7 @@ def rodar(con):
         cand_ids = set(sorted(cand_ids)[:90])
     # o sintetizador LÊ o documento de verdade antes de julgar
     for item in para_llm:
-        leitura.enriquece(item)
+        leitura.enriquecer(item)
         time.sleep(0.5)
     decisoes = _llm_lote(con, para_llm, sorted(cand_ids))
     if decisoes is None:
