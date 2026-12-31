@@ -142,6 +142,11 @@ REGRAS DURAS (roteiro reprovado se quebrar):
   quando, o que o papel mostra). Não afirme além do que a evidência
   sustenta; se o papel for "contradiz" ou "analogia", deixe claro
   que é outro caso do mesmo mecanismo.
+- ponte com a tese: o episódio EXISTE pra mostrar o mecanismo da
+  tese agindo na vida real — conecte o caso ao argumento do
+  parágrafo da tese quando isso fortalecer a história, sem virar
+  aula. Se o trecho citar outros autores ou estudos, pode citá-los
+  pelo nome como fonte da informação.
 
 EVIDÊNCIA APROVADA:
 - título do documento: {ev["titulo"]}
