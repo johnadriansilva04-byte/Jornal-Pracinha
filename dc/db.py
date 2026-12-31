@@ -513,19 +513,29 @@ def obra_resumo_prompt(con, limite=6):
 def sincronizar_paragrafos(con, obra_id, paragrafos):
     """Substitui o snapshot de parágrafos de uma obra.
 
-    Vínculos apontam pro snapshot antigo: morrem junto (o
-    dossiê gerado é arquivo, não depende do banco)."""
-    con.execute(
-        "DELETE FROM vinculos WHERE paragrafo_id IN "
-        "(SELECT id FROM paragrafos WHERE obra_id=?)", (obra_id,))
+    Vínculos não podem morrer no re-sync: o catálogo pode ser
+    aprovado dias depois do boot que regerou os ids. Remapeia
+    paragrafo_id pelo par (numero, secao) — estável entre
+    snapshots — antes de apagar os parágrafos velhos."""
+    velhos = {r["id"]: (r["numero"], r["secao"]) for r in con.execute(
+        "SELECT id,numero,secao FROM paragrafos WHERE obra_id=?",
+        (obra_id,)).fetchall()}
     con.execute("DELETE FROM paragrafos WHERE obra_id=?", (obra_id,))
     agora = time.time()
+    novo_id = {}
     for i, pg in enumerate(paragrafos):
-        con.execute(
+        cur = con.execute(
             "INSERT INTO paragrafos(obra_id,numero,secao,ordem,texto,"
             "resumo,criado_em) VALUES(?,?,?,?,?,?,?)",
             (obra_id, pg["numero"], pg["secao"], i,
              pg["texto"], pg.get("resumo", ""), agora))
+        novo_id[(pg["numero"], pg["secao"])] = cur.lastrowid
+    for pid_velho, chave in velhos.items():
+        pid_novo = novo_id.get(chave)
+        if pid_novo:
+            con.execute(
+                "UPDATE vinculos SET paragrafo_id=? WHERE paragrafo_id=?",
+                (pid_novo, pid_velho))
     con.execute("INSERT INTO par_fts(par_fts) VALUES('rebuild')")
     con.commit()
 
