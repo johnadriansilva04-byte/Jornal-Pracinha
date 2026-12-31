@@ -140,6 +140,21 @@ if not (LLM_BASE_URL and LLM_API_KEY):
     else:
         LLM_BASE_URL = LLM_API_KEY = LLM_MODEL = ""
 
+# Pool de reservas: JSON no .env, uma linha só. Cada item e um
+# provedor OpenAI-compativel; quando um falha (429, 5xx, timeout),
+# dc/llm.py cai pro proximo. Ex.:
+#   LLM_POOL='[{"url":"https://api.groq.com/openai/v1","key":"gsk_...","model":"llama-3.3-70b-versatile"}]'
+import json as _json
+LLM_POOL = []
+try:
+    _pool_bruto = _get("LLM_POOL", "DC_LLM_POOL")
+    if _pool_bruto:
+        _pool = _json.loads(_pool_bruto)
+        if isinstance(_pool, list):
+            LLM_POOL = [p for p in _pool if isinstance(p, dict)]
+except Exception:
+    LLM_POOL = []
+
 LIMIAR = int(_get("LIMIAR_RELEVANCIA") or 55)
 
 # Leitura antes de perguntar: baixa e extrai o texto do candidato

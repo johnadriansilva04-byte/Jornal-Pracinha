@@ -1,38 +1,87 @@
-"""Chamada única de LLM do datacenter (API compatível com OpenAI).
+"""Chamada de LLM do datacenter com pool de provedores (OpenAI-compat).
 
-Centraliza URL, chave, modelo e parsing de JSON — o agente e o
-vocabulário usam o mesmo caminho. Sem chave configurada, nada
-acontece: quem chama decide o fallback.
+Ordem: o principal (LLM_BASE_URL/API_KEY/MODEL ou Workers AI do CF)
+depois as reservas de LLM_POOL (JSON no .env). Quando um provedor
+dá 429/5xx/timeout, a chamada cai pro próximo da fila na hora —
+429 não é mais motivo pra síntese dormir.
+
+Sem nenhum provedor configurado, nada acontece: quem chama decide
+o fallback.
 """
 import json
 import re
 import urllib.request
+import urllib.error
 
 from . import config
 
+# índice do provedor que respondeu por último: a próxima chamada
+# começa por ele (quem tá vivo tende a continuar vivo).
+_PREF = [0]
+
+
+def _provedores():
+    """[(url, key, model)] na ordem de tentativa."""
+    lista = []
+    if config.LLM_BASE_URL and config.LLM_API_KEY:
+        lista.append((config.LLM_BASE_URL, config.LLM_API_KEY,
+                      config.LLM_MODEL or "default"))
+    for p in getattr(config, "LLM_POOL", []) or []:
+        url = (p.get("url") or "").strip().rstrip("/")
+        key = (p.get("key") or "").strip()
+        model = (p.get("model") or "default").strip()
+        if url and key:
+            lista.append((url, key, model))
+    # dedup por url, preservando ordem
+    vistos, saida = set(), []
+    for item in lista:
+        if item[0] not in vistos:
+            vistos.add(item[0])
+            saida.append(item)
+    return saida
+
 
 def configurado():
-    return bool(config.LLM_BASE_URL and config.LLM_API_KEY)
+    return bool(_provedores())
 
 
-def texto(prompt, max_tokens=600, timeout=90):
-    """Devolve o texto cru da resposta. Levanta exceção se falhar."""
-    if not configurado():
-        raise RuntimeError("LLM não configurado")
+def _chamar(url, key, model, prompt, max_tokens, timeout):
     corpo = json.dumps({
-        "model": config.LLM_MODEL or "default",
+        "model": model,
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.2,
         "max_tokens": max_tokens,
     }).encode()
     req = urllib.request.Request(
-        config.LLM_BASE_URL.rstrip("/") + "/chat/completions",
+        url.rstrip("/") + "/chat/completions",
         data=corpo,
         headers={"Content-Type": "application/json",
-                 "Authorization": "Bearer " + config.LLM_API_KEY})
+                 "Authorization": "Bearer " + key})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         resp = json.loads(r.read().decode())
     return (resp["choices"][0]["message"]["content"] or "")
+
+
+def texto(prompt, max_tokens=600, timeout=90):
+    """Devolve o texto cru da resposta. Tenta cada provedor do pool
+    em ordem a partir do último que funcionou; o último erro é
+    levantado só quando TODOS falham."""
+    provedores = _provedores()
+    if not provedores:
+        raise RuntimeError("LLM não configurado")
+    inicio = _PREF[0] % len(provedores)
+    ordem = provedores[inicio:] + provedores[:inicio]
+    ultimo = None
+    for i, (url, key, model) in enumerate(ordem):
+        try:
+            saida = _chamar(url, key, model, prompt, max_tokens, timeout)
+            _PREF[0] = (inicio + i) % len(provedores)
+            return saida
+        except Exception as exc:
+            ultimo = exc
+            print(f"[llm] {url} falhou ({type(exc).__name__} "
+                  f"{str(exc)[:80]}), próximo da fila", flush=True)
+    raise ultimo
 
 
 def json_resposta(prompt, max_tokens=600, timeout=90):
