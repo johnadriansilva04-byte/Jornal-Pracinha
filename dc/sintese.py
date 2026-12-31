@@ -18,7 +18,8 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import config, db, embeddings, leitura, telegram
+from . import config
+from . import llm, db, embeddings, leitura, telegram
 
 PAPEL_ORDEM = {"sustenta": 0, "complementa": 1, "contradiz": 2,
                "analogia": 3, "contexto": 4, "descarta": 5}
@@ -100,7 +101,7 @@ def _itens_prompt(itens):
 def _llm_lote(con, itens, cand_ids):
     """Uma chamada só pro lote inteiro. Devolve lista de dicts ou
     None se o LLM falhar (itens ficam 'novo' pra próxima rodada)."""
-    if not (config.LLM_BASE_URL and config.LLM_API_KEY):
+    if not llm.configurado():
         return None
     catalogo = _catalogo_prompt(con, cand_ids)
     if not catalogo:
@@ -154,21 +155,8 @@ def _llm_lote(con, itens, cand_ids):
         '(max 300 chars, literal, sem parafrasear) que prova o '
         'ponto — ou vazio","justificativa":"1 frase falada pro '
         'doutor"}]. Sem markdown, sem texto fora do JSON.')
-    corpo = json.dumps({
-        "model": config.LLM_MODEL or "default",
-        "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.2,
-        "max_tokens": 3000,
-    }).encode()
-    req = urllib.request.Request(
-        config.LLM_BASE_URL.rstrip("/") + "/chat/completions",
-        data=corpo,
-        headers={"Content-Type": "application/json",
-                 "Authorization": "Bearer " + config.LLM_API_KEY})
     try:
-        with urllib.request.urlopen(req, timeout=180) as r:
-            resp = json.loads(r.read().decode())
-        txt = (resp["choices"][0]["message"]["content"] or "")
+        txt = llm.texto(prompt, max_tokens=3000, timeout=180)
         m = re.search(r"\[.*\]", txt, re.S)
         dados = json.loads(m.group(0)) if m else []
         if not isinstance(dados, list):

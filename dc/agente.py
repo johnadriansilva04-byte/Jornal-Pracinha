@@ -11,7 +11,7 @@ import json
 import re
 import urllib.request
 
-from . import config, db
+from . import config, db, llm
 
 PESO_CRED = {"oficial": 25, "científico": 20, "acervo": 15,
              "jornalismo": 10}
@@ -89,7 +89,7 @@ def _heuristica(item, con):
 
 def _llm(item, con):
     """Chama o LLM configurado; devolve (score, fala, tipo) ou None."""
-    if not (config.LLM_BASE_URL and config.LLM_API_KEY):
+    if not llm.configurado():
         return None
     tese = db.tese_ativa(con) or {}
     conceitos = ", ".join(db.conceitos_tese(con)[:12])
@@ -123,21 +123,8 @@ def _llm(item, con):
         + str(item.get("trecho")) + "\nFONTE: "
         + str(item.get("fonte_nome")) + " ("
         + str(item.get("credibilidade")) + ")")
-    corpo = json.dumps({
-        "model": config.LLM_MODEL or "default",
-        "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.3,
-        "max_tokens": 400,
-    }).encode()
-    req = urllib.request.Request(
-        config.LLM_BASE_URL.rstrip("/") + "/chat/completions",
-        data=corpo,
-        headers={"Content-Type": "application/json",
-                 "Authorization": "Bearer " + config.LLM_API_KEY})
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            resp = json.loads(r.read().decode())
-        txt = (resp["choices"][0]["message"]["content"] or "")
+        txt = llm.texto(prompt, max_tokens=400, timeout=60)
         m = re.search(r"\{.*\}", txt, re.S)
         dados = json.loads(m.group(0)) if m else {}
         fala = str(dados.get("fala") or dados.get("relevancia") or "")
