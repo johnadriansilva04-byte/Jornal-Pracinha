@@ -132,6 +132,7 @@ if not (LLM_BASE_URL and LLM_API_KEY):
     _cf_conta = _get("CF_ACCOUNT_ID")
     _cf_token = _get("CF_API_TOKEN")
     if _cf_conta and _cf_token:
+        LLM_PRINCIPAL_E_CF = True
         LLM_BASE_URL = ("https://api.cloudflare.com/client/v4/"
                         f"accounts/{_cf_conta}/ai/v1")
         LLM_API_KEY = _cf_token
@@ -139,6 +140,7 @@ if not (LLM_BASE_URL and LLM_API_KEY):
               or "@cf/meta/llama-3.3-70b-instruct-fp8-fast")
     else:
         LLM_BASE_URL = LLM_API_KEY = LLM_MODEL = ""
+LLM_PRINCIPAL_E_CF = bool(globals().get("LLM_PRINCIPAL_E_CF"))
 
 # Pool de reservas: JSON no .env, uma linha só. Cada item e um
 # provedor OpenAI-compativel; quando um falha (429, 5xx, timeout),

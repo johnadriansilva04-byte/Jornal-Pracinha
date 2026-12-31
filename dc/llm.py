@@ -22,16 +22,24 @@ _PREF = [0]
 
 def _provedores():
     """[(url, key, model)] na ordem de tentativa."""
-    lista = []
+    principal = None
     if config.LLM_BASE_URL and config.LLM_API_KEY:
-        lista.append((config.LLM_BASE_URL, config.LLM_API_KEY,
-                      config.LLM_MODEL or "default"))
+        principal = (config.LLM_BASE_URL, config.LLM_API_KEY,
+                     config.LLM_MODEL or "default")
+    pool = []
     for p in getattr(config, "LLM_POOL", []) or []:
         url = (p.get("url") or "").strip().rstrip("/")
         key = (p.get("key") or "").strip()
         model = (p.get("model") or "default").strip()
         if url and key:
-            lista.append((url, key, model))
+            pool.append((url, key, model))
+    # Pool primeiro quando o "principal" e' so o fallback do Workers
+    # AI (conta compartilhada com o bot, estoura 429); principal
+    # explicito no env continua na frente.
+    if getattr(config, "LLM_PRINCIPAL_E_CF", False) and pool:
+        lista = pool + ([principal] if principal else [])
+    else:
+        lista = ([principal] if principal else []) + pool
     # dedup por url, preservando ordem
     # dedup por (url, chave): mesma API com chave diferente e
     # provedor novo — cada chave tem cota propria.
