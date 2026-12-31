@@ -227,8 +227,8 @@ def _resumo_catalogo(con, cid):
         e[v["papel"] if v["papel"] in e else "contexto"] += 1
 
     linhas = ["📚 <b>Doutor, o catálogo #" + str(cid) + " fechou — "
-              + str(len(vivos)) + " provas ligadas aos seus artigos."
-              + BS + "n"]
+              + str(len(vivos)) + " provas ligadas aos seus artigos.</b>"
+              + "\n"]
     linhas.append("<b>Por artigo:</b>")
     for obra, c in por_obra.items():
         linhas.append(
@@ -244,7 +244,7 @@ def _resumo_catalogo(con, cid):
         if m and m.lower() not in ("vazio", "-"):
             mecanismos[m] = mecanismos.get(m, 0) + 1
     if mecanismos:
-        linhas.append(BS + "n<b>Mecanismos da grade:</b>")
+        linhas.append("\n<b>Mecanismos da grade:</b>")
         for m, n in sorted(mecanismos.items(),
                            key=lambda x: -x[1])[:6]:
             linhas.append("• " + m + ": " + str(n))
@@ -255,17 +255,17 @@ def _resumo_catalogo(con, cid):
         if c:
             classes[c] = classes.get(c, 0) + 1
     if classes:
-        linhas.append(BS + "n<b>Em que classe o mecanismo morde:</b>")
+        linhas.append("\n<b>Em que classe o mecanismo morde:</b>")
         for c, n in sorted(classes.items(),
                            key=lambda x: -x[1]):
             linhas.append("• " + c.replace("_", " ") + ": " + str(n))
 
     contra = [v for v in vivos if v["papel"] == "contradiz"]
     if contra:
-        linhas.append(BS + "n⚠️ <b>" + str(len(contra))
+        linhas.append("\n⚠️ <b>" + str(len(contra))
                       + " fonte(s) CONTRADIZEM argumentos seus</b> — "
                       "leia antes de citar.")
-    return BS + "n".join(linhas)[:3500]
+    return "\n".join(linhas)[:3500]
 
 
 def _md_catalogo(con, cid):
@@ -467,6 +467,13 @@ def rodar(con):
     pend = db.descobertas_pendentes_sintese(
         con, config.SINTESE_LOTE)
     if not pend:
+        # sem lote novo mas catálogo maduro: fecha mesmo assim —
+        # antes ele ficava aberto pra sempre quando o acervo secava
+        cat = db.catalogo_aberto(con)
+        if cat:
+            c = db.catalogo_contagem(con, cat["id"])
+            if c["total"] - c["descarta"] >= config.SINTESE_FECHA_MIN:
+                fechar(con, cat["id"])
         return 0
     cat = db.catalogo_aberto(con)
     cid = cat["id"] if cat else db.catalogo_criar(con)
