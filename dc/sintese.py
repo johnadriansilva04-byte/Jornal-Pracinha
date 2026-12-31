@@ -187,6 +187,10 @@ def _aplicar(con, catalogo_id, itens, decisoes):
             pid = int(dec.get("paragrafo_id") or 0) or None
         except (TypeError, ValueError):
             pid = None
+        if pid is not None and not con.execute(
+                "SELECT 1 FROM paragrafos WHERE id=?",
+                (pid,)).fetchone():
+            pid = None  # LLM citou parágrafo que não existe
         papel = str(dec.get("papel") or "contexto")
         if papel not in ("sustenta", "complementa", "contradiz",
                          "analogia", "contexto"):
