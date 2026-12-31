@@ -66,7 +66,13 @@ def _evidencias(con):
         " LEFT JOIN paragrafos p ON p.id = v.paragrafo_id"
         " WHERE v.status='aprovado' AND c.status='aprovado'"
         " AND v.papel IN ('sustenta','contradiz','complementa','analogia')"
-        " ORDER BY v.id").fetchall()
+        # o mais picante primeiro: contradiz e sustenta com trecho
+        # concreto rendem o melhor gancho de abertura
+        " ORDER BY CASE v.papel"
+        " WHEN 'contradiz' THEN 0 WHEN 'sustenta' THEN 1"
+        " WHEN 'complementa' THEN 2 ELSE 3 END,"
+        " CASE WHEN v.trecho IS NOT NULL AND v.trecho != ''"
+        " THEN 0 ELSE 1 END, v.id").fetchall()
 
 
 def _usados(con):
