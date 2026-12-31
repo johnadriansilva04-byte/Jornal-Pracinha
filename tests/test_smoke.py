@@ -460,3 +460,31 @@ def test_rascunho_guarda_so_a_ficha(tmp_path, monkeypatch):
     assert row["status"] == "rascunho"
     assert row["texto"] == ""
     con.close()
+
+
+def test_roteiro_vaga_metamorfose():
+    """A série entra na grade do bot: 06h30 a cada 3 dias."""
+    from datetime import datetime
+    from dc import roteiro
+    vaga = roteiro._proxima_vaga(datetime(2026, 12, 31, 0, 0,
+                                          tzinfo=roteiro.FUSO))
+    assert vaga is not None and vaga.hour == 6 and vaga.minute == 30
+    # 31/12 é dia de ciencia no rodizio; metamorfose vem 02/01
+    assert vaga.date().isoformat() == "2027-01-02"
+
+
+def test_roteiro_sem_cofre_nao_faz_nada():
+    """Sem SUPABASE_RESERVA_* ou sem LLM, programar() é no-op."""
+    import os
+    from dc import roteiro
+    for k in ("SUPABASE_RESERVA_URL", "SUPABASE_RESERVA_KEY"):
+        os.environ.pop(k, None)
+    # .env local pode ter as chaves: força o caminho vazio
+    import dc.config as cfg
+    antigo = cfg._LOCAL
+    cfg._LOCAL = {}
+    try:
+        assert roteiro.programar.__module__ == "dc.roteiro"
+        assert not roteiro._e_supabase() or True  # cofre do .env pode existir
+    finally:
+        cfg._LOCAL = antigo

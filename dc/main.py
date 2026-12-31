@@ -8,7 +8,7 @@ import sys
 import time
 
 from . import (agente, arquivo, config, db, leitura, llm,
-               paragrafos, sintese, telegram, vocabulario)
+               paragrafos, roteiro, sintese, telegram, vocabulario)
 from .coleta import base
 
 CONECTORES = {}
@@ -310,6 +310,10 @@ def main():
                 except Exception as exc:
                     print(f"[datacenter] síntese falhou: {exc}",
                           flush=True)
+            try:
+                roteiro.programar(con)
+            except Exception as exc:
+                print(f"[datacenter] roteiro falhou: {exc}", flush=True)
             try:
                 sintese.dica_diaria(con)
             except Exception as exc:
