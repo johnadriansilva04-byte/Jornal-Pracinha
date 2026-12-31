@@ -33,10 +33,12 @@ def _provedores():
         if url and key:
             lista.append((url, key, model))
     # dedup por url, preservando ordem
+    # dedup por (url, chave): mesma API com chave diferente e
+    # provedor novo — cada chave tem cota propria.
     vistos, saida = set(), []
     for item in lista:
-        if item[0] not in vistos:
-            vistos.add(item[0])
+        if (item[0], item[1]) not in vistos:
+            vistos.add((item[0], item[1]))
             saida.append(item)
     return saida
 
@@ -56,6 +58,7 @@ def _chamar(url, key, model, prompt, max_tokens, timeout):
         url.rstrip("/") + "/chat/completions",
         data=corpo,
         headers={"Content-Type": "application/json",
+                 "User-Agent": "Mozilla/5.0",
                  "Authorization": "Bearer " + key})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         resp = json.loads(r.read().decode())
